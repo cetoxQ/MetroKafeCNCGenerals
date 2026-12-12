@@ -15,6 +15,8 @@ namespace MetroKafe.GeneralsLauncher
             using (var main = new MainForm(ctx)) { main.PreviewStates(); Capture(main, Path.Combine(dir, "main_busy.png")); }
             foreach (SettingsForm.Page page in System.Enum.GetValues(typeof(SettingsForm.Page)))
                 using (var f = new SettingsForm(ctx, page)) Capture(f, Path.Combine(dir, "settings_" + page + ".png"));
+            foreach (SetupEditorForm.Tab tab in System.Enum.GetValues(typeof(SetupEditorForm.Tab)))
+                using (var f = new SetupEditorForm(ctx, tab)) Capture(f, Path.Combine(dir, "setup_" + tab + ".png"));
         }
 
         static void Capture(Form f, string file)

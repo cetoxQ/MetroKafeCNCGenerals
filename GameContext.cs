@@ -1,9 +1,12 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Reflection;
 using System.Security.Principal;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace MetroKafe.GeneralsLauncher
 {
@@ -23,7 +26,14 @@ namespace MetroKafe.GeneralsLauncher
         {
             Root = Path.GetFullPath(root).TrimEnd('\\');
             Log = new Logger(Path.Combine(Root, "MetroKafeLauncher.log"));
-            Config = LauncherConfig.Load(ConfigPath);
+            Config = LauncherConfig.Load(ConfigPath, this, out bool migrated);
+            Log.Enabled = Config.EnableLog;
+            Log.Trim(Logger.MaxLines);
+            if (migrated)
+            {
+                try { SaveConfig(); Log.Write("Kurulum ayarları ini dosyasına aktarıldı"); }
+                catch (Exception ex) { Log.Write("Ayarlar kaydedilemedi: " + ex.Message); }
+            }
         }
 
         public string ConfigPath => Path.Combine(Root, "MetroKafeLauncher.ini");
@@ -38,6 +48,8 @@ namespace MetroKafe.GeneralsLauncher
         public string ZhOptionsIni => Path.Combine(ZhDataSource, "Options.ini");
         public string GenOptionsIni => Path.Combine(GenDataSource, "Options.ini");
         public string ZhNetworkIni => Path.Combine(ZhDataSource, "Network.ini");
+        public string RegFile => Path.Combine(Root, "MetroKafeReg.reg");
+        public string HashFile => Path.Combine(Root, "MetroKafeHash.md5");
 
         public static Version AppVersion
         {
@@ -47,13 +59,38 @@ namespace MetroKafe.GeneralsLauncher
                 return new Version(v.Major, v.Minor, Math.Max(0, v.Build));
             }
         }
-        public string CdKeyFixer => Path.Combine(Root, "fix", "CDKeyFixer.exe");
-        public string RegFile => Path.Combine(Root, "MetroKafeReg.reg");
-        public string HashFile => Path.Combine(Root, "MetroKafeHash.md5");
 
-        public string DocumentsDir => string.IsNullOrWhiteSpace(Config.DocumentsPath)
+        public string DocumentsDir => string.IsNullOrWhiteSpace(Config?.DocumentsPath)
             ? Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments)
             : Config.DocumentsPath.Trim();
+
+        /// <summary>Kurulum ayarlarında kullanılabilen değişkenler (editörde de listelenir).</summary>
+        public IEnumerable<(string name, string value, string desc)> Variables()
+        {
+            yield return (@".\", Root + @"\", "Launcher'ın bulunduğu klasör (yolun başında)");
+            yield return ("%OYUN%", Root, "Launcher'ın bulunduğu klasör");
+            yield return ("%BELGELER%", DocumentsDir, "Belgeler klasörü (Sistem sayfasından değiştirilebilir)");
+            yield return ("%LOCALAPPDATA%", Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Yerel uygulama verileri");
+            yield return ("%APPDATA%", Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Dolaşım uygulama verileri");
+            yield return ("%USERPROFILE%", Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Kullanıcı klasörü");
+            yield return ("%PROGRAMFILES%", Environment.GetEnvironmentVariable("ProgramW6432") ?? Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Program Files (64 bit)");
+            yield return ("%PROGRAMFILES(X86)%", Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "Program Files (x86)");
+            yield return ("%WINDIR%", Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Windows klasörü");
+        }
+
+        /// <summary>".\" ve %DEĞİŞKEN% ifadelerini gerçek yola çevirir.</summary>
+        public string Expand(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return s ?? "";
+            string r = s.Trim();
+            if (r == ".") r = Root;
+            else if (r.StartsWith(@".\")) r = Root + r.Substring(1);
+            r = Regex.Replace(r, "%BELGELER%", _ => DocumentsDir, RegexOptions.IgnoreCase);
+            r = Regex.Replace(r, "%OYUN%", _ => Root, RegexOptions.IgnoreCase);
+            // 64 bit Program Files: launcher 64 bit çalıştığı için ProgramFiles zaten doğru, yine de garanti et
+            r = Regex.Replace(r, "%PROGRAMFILES%", _ => Environment.GetEnvironmentVariable("ProgramW6432") ?? Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), RegexOptions.IgnoreCase);
+            return Environment.ExpandEnvironmentVariables(r);
+        }
 
         public static bool IsAdmin
         {
@@ -67,7 +104,10 @@ namespace MetroKafe.GeneralsLauncher
         public void SaveConfig() => Config.Save(ConfigPath);
     }
 
-    /// <summary>Launcher'ın kendi ayarları (MetroKafeLauncher.ini). Public alanlar otomatik okunup yazılır.</summary>
+    /// <summary>
+    /// Launcher'ın tek ayar dosyası (MetroKafeLauncher.ini).
+    /// [Launcher] bölümündeki public alanlar otomatik okunup yazılır; kurulum listeleri ayrı bölümlerdedir.
+    /// </summary>
     class LauncherConfig
     {
         // Başlatma
@@ -79,70 +119,134 @@ namespace MetroKafe.GeneralsLauncher
 
         // Hazırlık adımları
         public bool ApplyRegistry = true;
-        public bool RunCdKeyFixer = true;
         public bool LinkDocuments = true;
         public bool InstallPrerequisites = true;
-        public bool UseRadmin = true;
+        public bool RunCommands = true;
 
         // Oyun ayarları
         public bool ApplyToGenerals = true;
 
         // Yollar
         public string DocumentsPath = "";
-        public string RegOriginalRoot = @"Z:\Command and Conquer - Generals";
+        public string RegOriginalRoot = @"Z:\Command and Conquer - Generals"; // yalnızca .reg aktarımında kullanılır
+
+        // Günlük
+        public bool EnableLog = true;
 
         // Güncelleme
         public bool AutoCheckUpdates = true;
         public string UpdateRepo = "cetoxQ/MetroKafeCNCGenerals";
         public string LastUpdateCheck = "";
 
-        public static LauncherConfig Load(string path)
+        /// <summary>Registry, bağlantı, komut ve ön gereksinim listeleri.</summary>
+        public SetupConfig Setup { get; set; } = new SetupConfig();
+
+        public static LauncherConfig Load(string path, GameContext ctx, out bool migrated)
         {
             var cfg = new LauncherConfig();
-            if (!File.Exists(path)) return cfg;
-            try
+            var sections = new Dictionary<string, List<KeyValuePair<string, string>>>(StringComparer.OrdinalIgnoreCase);
+            if (File.Exists(path))
             {
-                foreach (var raw in File.ReadAllLines(path, Encoding.UTF8))
+                try { sections = IniSections.Read(path); }
+                catch { /* bozuk dosyada varsayılanlarla devam */ }
+            }
+
+            if (sections.TryGetValue("Launcher", out var launcher))
+            {
+                var keys = new HashSet<string>(launcher.Select(kv => kv.Key), StringComparer.OrdinalIgnoreCase);
+                foreach (var kv in launcher)
                 {
-                    int eq = raw.IndexOf('=');
-                    if (eq <= 0 || raw.TrimStart().StartsWith(";") || raw.TrimStart().StartsWith("[")) continue;
-                    var f = typeof(LauncherConfig).GetField(raw.Substring(0, eq).Trim(), BindingFlags.Public | BindingFlags.Instance);
+                    var f = typeof(LauncherConfig).GetField(kv.Key, BindingFlags.Public | BindingFlags.Instance);
                     if (f == null) continue;
-                    string v = raw.Substring(eq + 1).Trim();
-                    if (f.FieldType == typeof(bool)) f.SetValue(cfg, v == "1" || v.Equals("true", StringComparison.OrdinalIgnoreCase));
-                    else f.SetValue(cfg, v);
+                    if (f.FieldType == typeof(bool)) f.SetValue(cfg, kv.Value == "1" || kv.Value.Equals("true", StringComparison.OrdinalIgnoreCase));
+                    else f.SetValue(cfg, kv.Value);
+                }
+                // v1.1 → v1.2: CD-Key Fixer seçeneği artık genel "komutlar" seçeneği
+                if (!keys.Contains("RunCommands"))
+                {
+                    var old = launcher.FirstOrDefault(kv => kv.Key.Equals("RunCdKeyFixer", StringComparison.OrdinalIgnoreCase));
+                    if (old.Key != null) cfg.RunCommands = old.Value == "1";
                 }
             }
-            catch { /* bozuk dosyada varsayılanlarla devam */ }
+
+            cfg.Setup = SetupConfig.Load(sections, ctx, cfg, out migrated);
             return cfg;
         }
 
         public void Save(string path)
         {
             var sb = new StringBuilder();
-            sb.AppendLine("; MetroKafe Generals Launcher ayarları - launcher içinden düzenleyin");
+            sb.AppendLine("; MetroKafe Generals Launcher ayarları");
+            sb.AppendLine("; Launcher içinden (Ayarlar) düzenlenmesi önerilir; elle düzenlerken satır biçimini koruyun.");
+            sb.AppendLine();
             sb.AppendLine("[Launcher]");
             foreach (var f in typeof(LauncherConfig).GetFields(BindingFlags.Public | BindingFlags.Instance))
             {
                 object v = f.GetValue(this);
                 sb.Append(f.Name).Append('=').AppendLine(v is bool b ? (b ? "1" : "0") : Convert.ToString(v, CultureInfo.InvariantCulture));
             }
+            Setup.Write(sb);
             File.WriteAllText(path, sb.ToString(), new UTF8Encoding(false));
+        }
+    }
+
+    /// <summary>Basit ini okuyucu: aynı anahtar bir bölümde birden çok kez geçebilir.</summary>
+    static class IniSections
+    {
+        public static Dictionary<string, List<KeyValuePair<string, string>>> Read(string path)
+        {
+            var result = new Dictionary<string, List<KeyValuePair<string, string>>>(StringComparer.OrdinalIgnoreCase);
+            List<KeyValuePair<string, string>> current = null;
+            foreach (var raw in File.ReadAllLines(path, Encoding.UTF8))
+            {
+                string line = raw.Trim();
+                if (line.Length == 0 || line.StartsWith(";") || line.StartsWith("#")) continue;
+                if (line.StartsWith("[") && line.EndsWith("]"))
+                {
+                    string name = line.Substring(1, line.Length - 2).Trim();
+                    if (!result.TryGetValue(name, out current)) result[name] = current = new List<KeyValuePair<string, string>>();
+                    continue;
+                }
+                int eq = line.IndexOf('=');
+                if (eq <= 0 || current == null) continue;
+                current.Add(new KeyValuePair<string, string>(line.Substring(0, eq).Trim(), line.Substring(eq + 1).Trim()));
+            }
+            return result;
         }
     }
 
     class Logger
     {
+        public const int MaxLines = 500;
         readonly string path;
         readonly object gate = new object();
+        public bool Enabled { get; set; } = true;
+
         public Logger(string path) { this.path = path; }
 
         public void Write(string message)
         {
+            if (!Enabled) return;
             lock (gate)
             {
                 try { File.AppendAllText(path, $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {message}\r\n", Encoding.UTF8); }
                 catch { /* log yazılamazsa sessiz geç */ }
+            }
+        }
+
+        /// <summary>Dosyayı son <paramref name="maxLines"/> satıra indirir.</summary>
+        public void Trim(int maxLines)
+        {
+            lock (gate)
+            {
+                try
+                {
+                    if (!File.Exists(path) || new FileInfo(path).Length < maxLines * 40) return;
+                    var lines = File.ReadAllLines(path, Encoding.UTF8);
+                    if (lines.Length > maxLines)
+                        File.WriteAllLines(path, lines.Skip(lines.Length - maxLines), new UTF8Encoding(false));
+                }
+                catch { }
             }
         }
     }

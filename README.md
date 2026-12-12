@@ -15,11 +15,21 @@ Eski AutoHotkey menüsü ve üç ayrı `.bat` launcher'ın (LAN / C&C:Online / G
 - Klavye: `1` `2` `3` mod başlat, `←` `→` kartlar arasında gez, `Enter` başlat, `F1` ayarlar, `F2` araçlar, `Esc` çıkış
 
 **Her başlatmada (ayarlardan açılıp kapatılabilir)**
-- Registry kayıtları (kurulum yolu + CD-Key) bulunduğu klasöre göre yazılır
-- CD-Key Fixer çalıştırılır
-- `Belgeler` içindeki kayıt/harita klasörleri oyun klasörüne bağlanır (gerçek klasör varsa silinmez, yedeklenir; en fazla 3 yedek tutulur)
-- Generals:Online için eksik .NET Desktop Runtime (x86) ve Visual C++ (x86) kurulur
-- C&C:Online için Radmin VPN kurulur ve başlatılır
+
+Ne yapılacağı tamamen `MetroKafeLauncher.ini` içindeki listelerden gelir ve *Ayarlar → Araçlar → ⚙* düğmelerinden düzenlenir:
+
+| Liste | Varsayılan içerik |
+|---|---|
+| Registry | Kurulum yolu, dil, sürüm, CD-Key (ilk açılışta `MetroKafeReg.reg` dosyasından aktarılır) |
+| Klasör bağlantıları | `Belgeler` içindeki kayıt/harita klasörleri ve `%LOCALAPPDATA%\genonline` (gerçek klasör varsa silinmez, yedeklenir; en fazla 3 yedek) |
+| Ön gereksinimler | .NET Desktop Runtime (x86), Visual C++ (x86), Radmin VPN — yalnızca kurulu değilse kurulur |
+| Komutlar | CD-Key Fixer, Radmin VPN arayüzü |
+
+Her satır için hangi modda (LAN / C&C:Online / Generals:Online) çalışacağı seçilir. Yollarda `.\` launcher'ın bulunduğu klasör demektir; `%BELGELER%`, `%LOCALAPPDATA%`, `%PROGRAMFILES(X86)%` ve tüm Windows ortam değişkenleri kullanılabilir.
+
+| | |
+|---|---|
+| ![Bağlantılar](screenshots/setup_Links.png) | ![Ön gereksinimler](screenshots/setup_Prerequisites.png) |
 
 **Ayarlar**
 
@@ -28,8 +38,8 @@ Eski AutoHotkey menüsü ve üç ayrı `.bat` launcher'ın (LAN / C&C:Online / G
 | Görüntü | Çözünürlük, pencere modu, parlaklık, detay seviyesi, doku kalitesi, kenar yumuşatma, parçacık sayısı, 10 grafik efekti, Generals'a da uygula |
 | Ses & Oynanış | LAN oyuncu adı, ses seviyeleri, kamera hızı, oynanış seçenekleri, LAN / Online IP seçimi (Radmin 26.x adresi) |
 | Başlatma | `-quickstart`, `-noshellmap`, ek parametreler, her başlatmada yapılacak adımlar |
-| Sistem | Klasörler ve durum listesi (yönetici yetkisi, registry, bağlantılar, .NET, VC++, Radmin) |
-| Araçlar | Kurulumu uygula, MD5 dosya kontrolü, GenPatcher, World Builder, masaüstü kısayolu, Defender istisnası, günlük |
+| Sistem | Belgeler klasörü, günlük ayarı, durum listesi (registry, bağlantılar, ön gereksinimler) |
+| Araçlar | Kurulumu uygula ⚙, ön gereksinimleri kur ⚙, kurulumu geri al, MD5 dosya kontrolü, GenPatcher, World Builder, masaüstü kısayolu, Defender istisnası |
 | Güncelleme | Sürüm kontrolü, yenilikler, tek tıkla güncelleme, otomatik kontrol |
 
 | | |
@@ -50,7 +60,8 @@ Gereksinim: Windows 10/11 — .NET Framework 4.8 Windows ile birlikte gelir, ek 
 ```
 Command and Conquer - Generals\
 ├─ MetroKafeGenerals.exe          ← bu program
-├─ MetroKafeReg.reg               ← registry şablonu (CD-Key'ler; repoda yok)
+├─ MetroKafeLauncher.ini          ← tüm ayarlar (otomatik oluşur; CD-Key'ler burada, repoda yok)
+├─ MetroKafeReg.reg               ← yalnızca ilk açılışta ini'ye aktarılır (isteğe bağlı)
 ├─ MetroKafeHash.md5              ← MD5 kontrol listesi (isteğe bağlı)
 ├─ background.png                 ← varsa ana ekran olarak bu kullanılır
 ├─ Command and Conquer Generals\
@@ -66,8 +77,8 @@ Command and Conquer - Generals\
 
 | Dosya | Açıklama |
 |---|---|
-| `MetroKafeLauncher.ini` | Launcher ayarları (otomatik oluşur) |
-| `MetroKafeLauncher.log` | Yapılan işlemlerin günlüğü |
+| `MetroKafeLauncher.ini` | Tüm launcher ayarları ve kurulum listeleri (`[Launcher]`, `[Registry]`, `[Baglantilar]`, `[Komutlar]`, `[OnGereksinimler]`) |
+| `MetroKafeLauncher.log` | Yapılan işlemlerin günlüğü (son 500 satır; Sistem sayfasından kapatılabilir) |
 | `gamepath\...Zero Hour Data\Options.ini` | Oyunun grafik/ses ayarları |
 | `gamepath\...Zero Hour Data\Network.ini` | LAN oyuncu adı |
 

@@ -1,18 +1,18 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Linq;
-using System.Text;
-using System.Text.RegularExpressions;
 using System.Threading;
 using Microsoft.Win32;
 
 namespace MetroKafe.GeneralsLauncher
 {
     /// <summary>
-    /// Eski MetroKafeLauncherLan/CnCOnline/GOnline.bat dosyalarının yaptığı her şey:
-    /// registry, CD-Key fix, Belgeler bağlantıları, ön gereksinimler, Radmin VPN ve oyunu başlatma.
+    /// Eski MetroKafeLauncherLan/CnCOnline/GOnline.bat dosyalarının yaptığı her şey. Ne yapılacağı
+    /// MetroKafeLauncher.ini'deki listelerden (SetupConfig) gelir: registry, klasör bağlantıları,
+    /// ön gereksinimler, komutlar; ardından oyun başlatılır.
     /// </summary>
     class GameSetup
     {
@@ -20,6 +20,7 @@ namespace MetroKafe.GeneralsLauncher
         readonly Action<string> report;
         readonly CancellationToken cancel;
         LauncherConfig Cfg => ctx.Config;
+        SetupConfig Setup => ctx.Config.Setup;
 
         const int MaxBackups = 3;
 
@@ -40,22 +41,20 @@ namespace MetroKafe.GeneralsLauncher
 
         public void Prepare(PlayMode mode)
         {
+            var m = Modes.Of(mode);
             ctx.Log.Write($"=== {mode} hazırlanıyor ({ctx.Root}) ===");
-            if (Cfg.ApplyRegistry) Step("Registry kayıtları yazılıyor", ApplyRegistry);
-            if (Cfg.RunCdKeyFixer) Step("CD-Key düzeltiliyor", RunCdKeyFixer);
-            if (Cfg.LinkDocuments) Step("Belgeler bağlantıları kuruluyor", LinkDocuments);
-            if (mode == PlayMode.GenOnline)
-            {
-                Step("GenOnline verisi bağlanıyor", LinkGenOnline);
-                if (Cfg.InstallPrerequisites) Step("Ön gereksinimler kontrol ediliyor", InstallPrerequisites);
-            }
-            if (mode == PlayMode.CncOnline && Cfg.UseRadmin) Step("Radmin VPN hazırlanıyor", StartRadmin);
+            if (Cfg.ApplyRegistry) Step("Registry kayıtları yazılıyor", () => ApplyRegistry(m));
+            if (Cfg.LinkDocuments) Step("Klasör bağlantıları kuruluyor", () => ApplyLinks(m));
+            if (Cfg.InstallPrerequisites) Step("Ön gereksinimler kontrol ediliyor", () => InstallPrerequisites(m));
+            if (Cfg.RunCommands) RunCommands(m, includeBackground: true);
         }
 
+        /// <summary>"Kurulumu şimdi uygula": tüm modların registry, bağlantı ve kurulum komutları (arka plan programları hariç).</summary>
         public void PrepareAll()
         {
-            Prepare(PlayMode.Lan);
-            Step("GenOnline verisi bağlanıyor", LinkGenOnline);
+            Step("Registry kayıtları yazılıyor", () => ApplyRegistry(ModeMask.All));
+            Step("Klasör bağlantıları kuruluyor", () => ApplyLinks(ModeMask.All));
+            RunCommands(ModeMask.All, includeBackground: false);
         }
 
         void Step(string title, Action action)
@@ -115,111 +114,111 @@ namespace MetroKafe.GeneralsLauncher
 
         // ------------------------------------------------------------------ registry
 
-        const string ZhKey = @"SOFTWARE\Electronic Arts\EA Games\Command and Conquer Generals Zero Hour";
-        const string GenKey = @"SOFTWARE\Electronic Arts\EA Games\Generals";
-
-        public void ApplyRegistry()
+        static RegistryKey OpenHive(string hive)
         {
-            // 1) MetroKafeReg.reg içindeki eski kök yolu bu klasörle değiştirip içe aktar (CD-Key'ler dahil)
-            if (File.Exists(ctx.RegFile) && !string.IsNullOrWhiteSpace(Cfg.RegOriginalRoot))
-            {
-                string text = File.ReadAllText(ctx.RegFile);
-                string from = Cfg.RegOriginalRoot.TrimEnd('\\').Replace(@"\", @"\\");
-                string to = ctx.Root.Replace(@"\", @"\\");
-                text = Regex.Replace(text, Regex.Escape(from), to.Replace("$", "$$"), RegexOptions.IgnoreCase);
+            var h = hive.Equals("HKCU", StringComparison.OrdinalIgnoreCase) || hive.Equals("HKEY_CURRENT_USER", StringComparison.OrdinalIgnoreCase)
+                ? RegistryHive.CurrentUser : RegistryHive.LocalMachine;
+            // Anahtar yolları .reg dosyasındaki gibi açık yazılır (WOW6432Node dahil), bu yüzden 64 bit görünüm
+            return RegistryKey.OpenBaseKey(h, Environment.Is64BitOperatingSystem ? RegistryView.Registry64 : RegistryView.Default);
+        }
 
-                string tmp = Path.Combine(Path.GetTempPath(), "MetroKafeReg_" + Guid.NewGuid().ToString("N") + ".reg");
-                File.WriteAllText(tmp, text, Encoding.Unicode);
+        static string ValueName(RegEntry e) => e.Name == "@" ? "" : e.Name;
+
+        object ExpectedValue(RegEntry e, out RegistryValueKind kind)
+        {
+            switch ((e.Type ?? "SZ").ToUpperInvariant())
+            {
+                case "DWORD":
+                    kind = RegistryValueKind.DWord;
+                    return unchecked((int)ParseDword(e.Value));
+                case "EXPAND_SZ":
+                    kind = RegistryValueKind.ExpandString;
+                    return ctx.Expand(e.Value);
+                default:
+                    kind = RegistryValueKind.String;
+                    return ctx.Expand(e.Value);
+            }
+        }
+
+        static uint ParseDword(string s)
+        {
+            s = (s ?? "").Trim();
+            if (s.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
+                return uint.Parse(s.Substring(2), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+            return uint.Parse(s, CultureInfo.InvariantCulture);
+        }
+
+        public void ApplyRegistry(ModeMask mode)
+        {
+            int ok = 0;
+            foreach (var e in Setup.Registry.Where(e => (e.Modes & mode) != 0))
+            {
+                cancel.ThrowIfCancellationRequested();
                 try
                 {
-                    int code = RunHidden("reg.exe", $"import \"{tmp}\"", 30000);
-                    if (code != 0) ctx.Log.Write("reg import çıkış kodu: " + code);
+                    object v = ExpectedValue(e, out var kind);
+                    using (var hive = OpenHive(e.Hive))
+                    using (var k = hive.CreateSubKey(e.Key))
+                        k.SetValue(ValueName(e), v, kind);
+                    ok++;
                 }
-                finally { TryDelete(tmp); }
+                catch (Exception ex) { Status($"UYARI: registry yazılamadı ({e.Key}\\{e.Name}) - {ex.Message}"); }
             }
-
-            // 2) Asıl önemli değerleri doğrudan yaz (reg dosyası yoksa/eskiyse de oyun çalışsın)
-            using (var hklm = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry32))
-            {
-                using (var k = hklm.CreateSubKey(ZhKey))
-                {
-                    k.SetValue("InstallPath", ctx.ZhDir + "\\");
-                    SetIfMissing(k, "Language", "english");
-                    SetIfMissing(k, "UserDataLeafName", GameContext.ZhDataName);
-                    SetIfMissing(k, "Version", 0x00010004, RegistryValueKind.DWord);
-                    SetIfMissing(k, "MapPackVersion", 0x00010000, RegistryValueKind.DWord);
-                }
-                if (Directory.Exists(ctx.GenDir))
-                {
-                    using (var k = hklm.CreateSubKey(GenKey))
-                    {
-                        k.SetValue("InstallPath", ctx.GenDir + "\\");
-                        SetIfMissing(k, "Language", "english");
-                        SetIfMissing(k, "Version", 0x00010008, RegistryValueKind.DWord);
-                        SetIfMissing(k, "MapPackVersion", 0x00010000, RegistryValueKind.DWord);
-                    }
-                }
-            }
+            ctx.Log.Write($"Registry: {ok} değer yazıldı");
         }
 
-        static void SetIfMissing(RegistryKey k, string name, object value, RegistryValueKind kind = RegistryValueKind.String)
-        {
-            if (k.GetValue(name) == null) k.SetValue(name, value, kind);
-        }
-
-        public bool RegistryOk()
+        /// <summary>true = beklenen değerde, false = farklı/eksik, null = okunamadı/geçersiz.</summary>
+        public bool? RegistryStatus(RegEntry e)
         {
             try
             {
-                using (var hklm = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry32))
-                using (var k = hklm.OpenSubKey(ZhKey))
+                object expected = ExpectedValue(e, out var kind);
+                using (var hive = OpenHive(e.Hive))
+                using (var k = hive.OpenSubKey(e.Key))
                 {
-                    string p = k?.GetValue("InstallPath") as string;
-                    return p != null && p.TrimEnd('\\').Equals(ctx.ZhDir, StringComparison.OrdinalIgnoreCase);
+                    object actual = k?.GetValue(ValueName(e), null, RegistryValueOptions.DoNotExpandEnvironmentNames);
+                    if (actual == null) return false;
+                    if (kind == RegistryValueKind.DWord) return Convert.ToInt32(actual) == (int)expected;
+                    return string.Equals(Convert.ToString(actual), (string)expected, StringComparison.OrdinalIgnoreCase);
                 }
             }
-            catch { return false; }
-        }
-
-        // ------------------------------------------------------------------ CD-Key
-
-        public void RunCdKeyFixer()
-        {
-            if (!File.Exists(ctx.CdKeyFixer)) { Status("CDKeyFixer.exe bulunamadı, atlanıyor"); return; }
-            RunHidden(ctx.CdKeyFixer, "-silent", 60000);
-            RunHidden(ctx.CdKeyFixer, "-silentzh", 60000);
+            catch { return null; }
         }
 
         // ------------------------------------------------------------------ klasör bağlantıları
 
-        public void LinkDocuments()
+        public void ApplyLinks(ModeMask mode)
         {
-            string docs = ctx.DocumentsDir;
-            MakeJunction(Path.Combine(docs, GameContext.GenDataName), ctx.GenDataSource);
-            MakeJunction(Path.Combine(docs, GameContext.ZhDataName), ctx.ZhDataSource);
+            foreach (var e in Setup.Links.Where(e => (e.Modes & mode) != 0))
+            {
+                cancel.ThrowIfCancellationRequested();
+                try { MakeJunction(ctx.Expand(e.Link), ctx.Expand(e.Target)); }
+                catch (Exception ex) { Status($"UYARI: bağlantı kurulamadı ({e.Link}) - {ex.Message}"); }
+            }
         }
 
-        public void LinkGenOnline()
+        public bool LinkStatus(LinkEntry e)
         {
-            string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-            MakeJunction(Path.Combine(local, "genonline"), Path.Combine(ctx.Root, "genonline"));
+            string link = ctx.Expand(e.Link), target = ctx.Expand(e.Target);
+            return IsJunction(link) && SamePath(Junction.GetTarget(link), target);
         }
 
-        public bool DocumentsLinked() =>
-            IsJunction(Path.Combine(ctx.DocumentsDir, GameContext.ZhDataName)) &&
-            IsJunction(Path.Combine(ctx.DocumentsDir, GameContext.GenDataName));
+        static bool SamePath(string a, string b) =>
+            a != null && b != null && string.Equals(a.TrimEnd('\\'), b.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
 
         public static bool IsJunction(string path) =>
             Directory.Exists(path) && new DirectoryInfo(path).Attributes.HasFlag(FileAttributes.ReparsePoint);
 
         void MakeJunction(string link, string target)
         {
-            if (!Directory.Exists(target)) { Status("Kaynak klasör yok, atlanıyor: " + target); return; }
+            if (string.IsNullOrWhiteSpace(link) || string.IsNullOrWhiteSpace(target)) return;
+            if (!Directory.Exists(target)) { Status("Hedef klasör yok, atlanıyor: " + target); return; }
 
             if (Directory.Exists(link))
             {
                 if (IsJunction(link))
                 {
+                    if (SamePath(Junction.GetTarget(link), target)) return; // zaten doğru
                     Directory.Delete(link); // yalnızca bağlantıyı siler, hedefe dokunmaz
                 }
                 else
@@ -237,104 +236,175 @@ namespace MetroKafe.GeneralsLauncher
             if (code != 0 || !Directory.Exists(link)) throw new IOException("Bağlantı oluşturulamadı: " + link);
         }
 
+        // Yalnızca son MaxBackups yedeği tut; tarih damgası ada gömülü olduğu için ada göre sıralamak yeterli
+        void PruneBackups(string link)
+        {
+            var old = Directory.GetDirectories(Path.GetDirectoryName(link), Path.GetFileName(link) + ".backup-*")
+                .OrderByDescending(d => d, StringComparer.OrdinalIgnoreCase)
+                .Skip(MaxBackups);
+            foreach (var dir in old)
+            {
+                try
+                {
+                    if (IsJunction(dir)) Directory.Delete(dir);
+                    else Directory.Delete(dir, true);
+                    ctx.Log.Write("Eski yedek silindi: " + dir);
+                }
+                catch (Exception ex) { ctx.Log.Write("Yedek silinemedi: " + dir + " - " + ex.Message); }
+            }
+        }
+
         // ------------------------------------------------------------------ ön gereksinimler
 
-        public class Prerequisite
+        public bool PrereqInstalled(PrereqEntry e)
         {
-            public string Name;
-            public bool Installed;
-            public string Installer; // null ise kurulum dosyası yok
-            public string Args;
-        }
-
-        public List<Prerequisite> GetPrerequisites()
-        {
-            var list = new List<Prerequisite>();
-
-            // windowsdesktop-runtime-<sürüm>-win-x86.exe dosyalarından gereken sürümleri çıkar
-            foreach (var file in Directory.GetFiles(ctx.Root, "windowsdesktop-runtime-*-win-x86.exe"))
+            try
             {
-                var m = Regex.Match(Path.GetFileName(file), @"runtime-(\d+\.\d+\.\d+)-win-x86", RegexOptions.IgnoreCase);
-                if (!m.Success) continue;
-                var ver = new Version(m.Groups[1].Value);
-                list.Add(new Prerequisite
+                switch ((e.CheckType ?? "").ToLowerInvariant())
                 {
-                    Name = $".NET Desktop Runtime {ver} (x86)",
-                    Installed = DotNetDesktopX86Installed(ver),
-                    Installer = file,
-                    Args = "/install /quiet /norestart"
-                });
+                    case PrereqEntry.CheckAlways: return false;
+                    case PrereqEntry.CheckFile: return PathExists(ctx.Expand(e.CheckValue), file: true);
+                    case PrereqEntry.CheckRegistry: return RegistryCheck(e.CheckValue);
+                    default: return PathExists(ctx.Expand(e.CheckValue), file: false);
+                }
             }
-
-            string vc = Path.Combine(ctx.Root, "VC_redist.x86.exe");
-            list.Add(new Prerequisite
-            {
-                Name = "Visual C++ 2015-2022 (x86)",
-                Installed = VcRedistX86Installed(),
-                Installer = File.Exists(vc) ? vc : null,
-                Args = "/install /quiet /norestart"
-            });
-            return list;
+            catch { return false; }
         }
 
-        public void InstallPrerequisites()
+        // Son parçada * / ? joker karakteri olabilir (örn. ...\Microsoft.WindowsDesktop.App\9.0.*)
+        static bool PathExists(string path, bool file)
         {
-            foreach (var p in GetPrerequisites().Where(p => !p.Installed))
+            if (string.IsNullOrWhiteSpace(path)) return false;
+            string name = Path.GetFileName(path.TrimEnd('\\'));
+            if (name.IndexOfAny(new[] { '*', '?' }) < 0) return file ? File.Exists(path) : Directory.Exists(path);
+            string dir = Path.GetDirectoryName(path.TrimEnd('\\'));
+            if (!Directory.Exists(dir)) return false;
+            return file ? Directory.GetFiles(dir, name).Length > 0 : Directory.GetDirectories(dir, name).Length > 0;
+        }
+
+        // Biçim: HKLM\Anahtar\DeğerAdı=beklenen  (beklenen yoksa değerin varlığı yeterli)
+        bool RegistryCheck(string spec)
+        {
+            if (string.IsNullOrWhiteSpace(spec)) return false;
+            string expected = null;
+            int eq = spec.IndexOf('=');
+            if (eq >= 0) { expected = spec.Substring(eq + 1).Trim(); spec = spec.Substring(0, eq).Trim(); }
+            int first = spec.IndexOf('\\'), last = spec.LastIndexOf('\\');
+            if (first < 0 || last <= first) return false;
+            string hive = spec.Substring(0, first), key = spec.Substring(first + 1, last - first - 1), name = spec.Substring(last + 1);
+            using (var h = OpenHive(hive))
+            using (var k = h.OpenSubKey(key))
             {
-                if (p.Installer == null) { Status(p.Name + " kurulum dosyası yok"); continue; }
+                object v = k?.GetValue(name == "@" ? "" : name);
+                if (v == null) return false;
+                return expected == null || string.Equals(Convert.ToString(v, CultureInfo.InvariantCulture), ctx.Expand(expected), StringComparison.OrdinalIgnoreCase);
+            }
+        }
+
+        public void InstallPrerequisites(ModeMask mode)
+        {
+            foreach (var p in Setup.Prerequisites.Where(p => (p.Modes & mode) != 0))
+            {
+                cancel.ThrowIfCancellationRequested();
+                if (PrereqInstalled(p)) continue;
+                string file = ctx.Expand(p.File);
+                if (!File.Exists(file)) { Status($"UYARI: {p.Name} kurulum dosyası yok ({p.File})"); continue; }
                 Status(p.Name + " kuruluyor (birkaç dakika sürebilir)...");
-                int code = RunHidden(p.Installer, p.Args, 10 * 60 * 1000);
+                int code = RunHidden(file, ctx.Expand(p.Args), 10 * 60 * 1000);
                 if (code == 0 || code == 1638 || code == 3010) Status(p.Name + " kuruldu");
                 else Status($"UYARI: {p.Name} kurulumu hata kodu {code}");
             }
         }
 
-        // Aynı ana sürümde, istenen sürüm veya daha yenisi kurulu mu?
-        static bool DotNetDesktopX86Installed(Version required)
+        // ------------------------------------------------------------------ komutlar
+
+        /// <param name="includeBackground">false ise beklenmeyen (arka planda açık kalan) programlar çalıştırılmaz.</param>
+        public void RunCommands(ModeMask mode, bool includeBackground)
         {
-            string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
-                "dotnet", "shared", "Microsoft.WindowsDesktop.App");
-            if (!Directory.Exists(dir)) return false;
-            foreach (var d in Directory.GetDirectories(dir))
+            foreach (var c in Setup.Commands.Where(c => (c.Modes & mode) != 0 && (c.Wait || includeBackground)))
+                Step(c.Name, () => RunCommand(c));
+        }
+
+        void RunCommand(CommandEntry c)
+        {
+            string file = ctx.Expand(c.File);
+            if (!File.Exists(file)) { Status($"UYARI: {c.Name} bulunamadı ({c.File})"); return; }
+            string args = ctx.Expand(c.Args);
+
+            if (c.Wait)
             {
-                if (Version.TryParse(Path.GetFileName(d), out var v) && v.Major == required.Major && v >= required)
-                    return true;
+                int code = RunHidden(file, args, 60000);
+                if (code != 0) ctx.Log.Write($"{c.Name} çıkış kodu: {code}");
+            }
+            else
+            {
+                if (IsRunning(file)) return; // zaten açık
+                Process.Start(new ProcessStartInfo(file, args) { WorkingDirectory = Path.GetDirectoryName(file), UseShellExecute = true });
+            }
+
+            for (int i = 0; i < c.Delay * 4; i++)
+            {
+                cancel.ThrowIfCancellationRequested();
+                Thread.Sleep(250);
+            }
+        }
+
+        static bool IsRunning(string file)
+        {
+            foreach (var p in Process.GetProcessesByName(Path.GetFileNameWithoutExtension(file)))
+            {
+                try { if (string.Equals(p.MainModule?.FileName, file, StringComparison.OrdinalIgnoreCase)) return true; }
+                catch { return true; } // yolu okunamıyorsa aynı adlı süreç var kabul et
             }
             return false;
         }
 
-        static bool VcRedistX86Installed()
+        // ------------------------------------------------------------------ geri alma
+
+        /// <summary>Listedeki bağlantıları ve registry değerlerini kaldırır. Hedef klasörlere ve kurulumlara dokunmaz.</summary>
+        public void Undo()
         {
-            try
+            foreach (var e in Setup.Links)
             {
-                using (var hklm = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry32))
-                using (var k = hklm.OpenSubKey(@"SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x86"))
-                    return k != null && Convert.ToInt32(k.GetValue("Installed", 0)) == 1;
+                string link = ctx.Expand(e.Link);
+                try
+                {
+                    if (IsJunction(link)) { Directory.Delete(link); Status("Bağlantı kaldırıldı: " + link); }
+                }
+                catch (Exception ex) { Status($"UYARI: {link} kaldırılamadı - {ex.Message}"); }
             }
-            catch { return false; }
+
+            foreach (var e in Setup.Registry)
+            {
+                try
+                {
+                    using (var hive = OpenHive(e.Hive))
+                    {
+                        using (var k = hive.OpenSubKey(e.Key, writable: true))
+                            k?.DeleteValue(ValueName(e), throwOnMissingValue: false);
+                        DeleteEmptyKeys(hive, e.Key);
+                    }
+                }
+                catch (Exception ex) { Status($"UYARI: {e.Key}\\{e.Name} silinemedi - {ex.Message}"); }
+            }
+            Status("Kurulum geri alındı");
         }
 
-        // ------------------------------------------------------------------ Radmin VPN
-
-        public static string RadminGui => Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "Radmin VPN", "RvRvpnGui.exe");
-
-        public string RadminInstaller => Directory.GetFiles(ctx.Root, "Radmin_VPN_*.exe").FirstOrDefault();
-
-        public void StartRadmin()
+        // Değeri ve alt anahtarı kalmayan anahtarları yukarı doğru siler (SOFTWARE ve WOW6432Node'a kadar)
+        static void DeleteEmptyKeys(RegistryKey hive, string key)
         {
-            if (!File.Exists(RadminGui))
+            string path = key;
+            while (path.Count(ch => ch == '\\') >= 2)
             {
-                string inst = RadminInstaller;
-                if (inst == null) { Status("Radmin VPN kurulu değil ve kurulum dosyası yok"); return; }
-                Status("Radmin VPN kuruluyor...");
-                RunHidden(inst, "/VERYSILENT /NORESTART", 5 * 60 * 1000);
-            }
-            if (!File.Exists(RadminGui)) { Status("Radmin VPN bulunamadı"); return; }
-            if (Process.GetProcessesByName("RvRvpnGui").Length == 0)
-            {
-                Process.Start(new ProcessStartInfo(RadminGui) { WorkingDirectory = Path.GetDirectoryName(RadminGui), UseShellExecute = true });
-                System.Threading.Thread.Sleep(3000);
+                string leaf = path.Substring(path.LastIndexOf('\\') + 1);
+                if (leaf.Equals("WOW6432Node", StringComparison.OrdinalIgnoreCase)) break;
+                using (var k = hive.OpenSubKey(path))
+                {
+                    if (k == null) { path = path.Substring(0, path.LastIndexOf('\\')); continue; }
+                    if (k.ValueCount > 0 || k.SubKeyCount > 0) break;
+                }
+                hive.DeleteSubKey(path, throwOnMissingSubKey: false);
+                path = path.Substring(0, path.LastIndexOf('\\'));
             }
         }
 
@@ -364,24 +434,6 @@ namespace MetroKafe.GeneralsLauncher
 
         // ------------------------------------------------------------------ yardımcı
 
-        // Yalnızca son MaxBackups yedeği tut; tarih damgası ada gömülü olduğu için ada göre sıralamak yeterli
-        void PruneBackups(string link)
-        {
-            var old = Directory.GetDirectories(Path.GetDirectoryName(link), Path.GetFileName(link) + ".backup-*")
-                .OrderByDescending(d => d, StringComparer.OrdinalIgnoreCase)
-                .Skip(MaxBackups);
-            foreach (var dir in old)
-            {
-                try
-                {
-                    if (IsJunction(dir)) Directory.Delete(dir);
-                    else Directory.Delete(dir, true);
-                    ctx.Log.Write("Eski yedek silindi: " + dir);
-                }
-                catch (Exception ex) { ctx.Log.Write("Yedek silinemedi: " + dir + " - " + ex.Message); }
-            }
-        }
-
         /// <summary>Süreci gizli çalıştırır; iptal edilirse beklemeyi bırakır (kurulumu yarıda öldürmez).</summary>
         int RunHidden(string file, string args, int timeoutMs)
         {
@@ -402,11 +454,6 @@ namespace MetroKafe.GeneralsLauncher
                 }
                 return p.ExitCode;
             }
-        }
-
-        static void TryDelete(string path)
-        {
-            try { File.Delete(path); } catch { }
         }
     }
 }

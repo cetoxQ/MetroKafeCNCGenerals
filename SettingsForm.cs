@@ -24,6 +24,7 @@ namespace MetroKafe.GeneralsLauncher
         readonly Dictionary<Page, Button> navButtons = new Dictionary<Page, Button>();
         readonly Panel content = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Back };
         readonly Label footerStatus = Theme.Label("", 9f, Theme.TextDim);
+        readonly ToolTip toolTip = new ToolTip();
         Page current;
         Point dragStart;
 
@@ -41,12 +42,12 @@ namespace MetroKafe.GeneralsLauncher
         string originalPlayerName;
 
         // Başlatma
-        ToggleSwitch tgQuick, tgNoShell, tgClose, tgReg, tgCdKey, tgDocs, tgPrereq, tgRadmin;
+        ToggleSwitch tgQuick, tgNoShell, tgClose, tgReg, tgCmds, tgDocs, tgPrereq, tgLog;
         TextBox tbExtraArgs;
         Label lblCmdPreview;
 
         // Sistem
-        TextBox tbDocs, tbRegRoot;
+        TextBox tbDocs;
         FlowLayoutPanel statusList;
 
         // Güncelleme
@@ -464,14 +465,18 @@ namespace MetroKafe.GeneralsLauncher
             b.Toggles(new[] { tgClose }, 1);
 
             b.Section("Her başlatmada yapılacaklar");
-            tgReg = new ToggleSwitch("Registry kayıtlarını yaz (kurulum yolu + CD-Key)") { Checked = c.ApplyRegistry };
-            tgCdKey = new ToggleSwitch("CD-Key Fixer çalıştır") { Checked = c.RunCdKeyFixer };
-            tgDocs = new ToggleSwitch("Belgeler klasörüne kayıt/harita bağlantısı kur") { Checked = c.LinkDocuments };
-            tgPrereq = new ToggleSwitch("Eksik .NET / VC++ bileşenlerini kur (Generals:Online)") { Checked = c.InstallPrerequisites };
-            tgRadmin = new ToggleSwitch("Radmin VPN'i kur ve başlat (C&C:Online)") { Checked = c.UseRadmin };
-            foreach (var t in new[] { tgReg, tgCdKey, tgDocs, tgPrereq, tgRadmin }) t.Width = 620;
-            b.Toggles(new[] { tgReg, tgCdKey, tgDocs, tgPrereq, tgRadmin }, 1);
-            b.Hint("Kafe bilgisayarları yeniden başlatıldığında sıfırlandığı için bu adımların açık kalması önerilir. Hepsi birkaç saniye sürer; kurulumlar yalnızca eksikse yapılır.");
+            var s = ctx.Config.Setup;
+            tgReg = new ToggleSwitch($"Registry kayıtlarını yaz ({s.Registry.Count} değer)") { Checked = c.ApplyRegistry };
+            tgDocs = new ToggleSwitch($"Klasör bağlantılarını kur ({s.Links.Count} bağlantı)") { Checked = c.LinkDocuments };
+            tgPrereq = new ToggleSwitch($"Eksik ön gereksinimleri kur ({s.Prerequisites.Count} program)") { Checked = c.InstallPrerequisites };
+            tgCmds = new ToggleSwitch($"Komutları çalıştır ({string.Join(", ", s.Commands.Select(x => x.Name).Distinct().Take(3))}{(s.Commands.Count > 3 ? "..." : "")})") { Checked = c.RunCommands };
+            b.Toggles(new[] { tgReg, tgDocs, tgPrereq, tgCmds }, 1);
+            b.Hint("Kafe bilgisayarları yeniden başlatıldığında sıfırlandığı için bu adımların açık kalması önerilir. Kurulumlar yalnızca eksikse yapılır. " +
+                   "Her adımın ne yapacağını Araçlar sayfasındaki ⚙ düğmelerinden düzenleyebilirsiniz.");
+            var edit = Theme.Button("⚙  Kurulum ayarlarını düzenle");
+            edit.Width = 260;
+            edit.Click += (sender, e) => OpenSetupEditor(SetupEditorForm.Tab.Registry);
+            b.Wide(edit);
             return b.Panel;
         }
 
@@ -504,9 +509,7 @@ namespace MetroKafe.GeneralsLauncher
                     if (d.ShowDialog(this) == DialogResult.OK) tbDocs.Text = d.SelectedPath;
             });
 
-            tbRegRoot = Theme.TextBox(PageBuilder.CtlW);
-            tbRegRoot.Text = ctx.Config.RegOriginalRoot;
-            b.Row("Reg şablon yolu", tbRegRoot, "MetroKafeReg.reg içindeki bu yol, başlatırken bu klasörle değiştirilir.");
+            tgLog = b.Row("Günlük", new ToggleSwitch($"MetroKafeLauncher.log tut (son {Logger.MaxLines} satır)") { Checked = ctx.Config.EnableLog, Width = 400 });
 
             b.Section("Durum");
             statusList = new FlowLayoutPanel
@@ -548,6 +551,7 @@ namespace MetroKafe.GeneralsLauncher
                     AutoSize = true,
                     Font = Theme.Ui(9.75f),
                     ForeColor = ok ? Theme.Ok : Theme.Bad,
+                    UseMnemonic = false,
                     Text = (ok ? "✔  " : "✖  ") + text + (detail != null ? "   —   " + detail : ""),
                     Margin = new Padding(0, 3, 0, 3),
                     BackColor = Color.Transparent
@@ -555,15 +559,27 @@ namespace MetroKafe.GeneralsLauncher
                 statusList.Controls.Add(row);
             }
 
+            var s = ctx.Config.Setup;
             Add(GameContext.IsAdmin, "Yönetici yetkisi", GameContext.IsAdmin ? null : "registry ve kurulumlar çalışmaz");
             Add(File.Exists(ctx.ZhExe), "Zero Hour (generals.exe)");
             Add(File.Exists(ctx.GenOnlineExe), "Generals:Online istemcisi");
-            Add(setup.RegistryOk(), "Registry kurulum yolu", setup.RegistryOk() ? null : "başlatınca otomatik yazılır");
-            Add(setup.DocumentsLinked(), "Belgeler bağlantısı", ctx.DocumentsDir);
-            Add(GameSetup.IsJunction(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "genonline")), "GenOnline veri bağlantısı");
-            foreach (var p in setup.GetPrerequisites())
-                Add(p.Installed, p.Name, p.Installed ? null : (p.Installer != null ? "Generals:Online başlatılınca kurulur" : "kurulum dosyası yok"));
-            Add(File.Exists(GameSetup.RadminGui), "Radmin VPN", File.Exists(GameSetup.RadminGui) ? null : (setup.RadminInstaller != null ? "C&C:Online başlatılınca kurulur" : "kurulum dosyası yok"));
+
+            int regOk = s.Registry.Count(e => setup.RegistryStatus(e) == true);
+            Add(regOk == s.Registry.Count, $"Registry: {regOk} / {s.Registry.Count} değer doğru", regOk == s.Registry.Count ? null : "başlatınca yazılır");
+            foreach (var l in s.Links)
+            {
+                bool ok = setup.LinkStatus(l);
+                Add(ok, "Bağlantı: " + Path.GetFileName(ctx.Expand(l.Link).TrimEnd('\\')), ok ? null : "başlatınca kurulur");
+            }
+            foreach (var p in s.Prerequisites)
+            {
+                bool inst = setup.PrereqInstalled(p);
+                Add(inst, p.Name, inst ? null : File.Exists(ctx.Expand(p.File)) ? $"{Modes.ToFriendly(p.Modes)} başlatılınca kurulur" : "kurulum dosyası yok: " + p.File);
+            }
+            // Ön gereksinimle kurulacak programlar (örn. Radmin) henüz yoksa hata sayılmaz
+            var willInstall = new HashSet<string>(s.Prerequisites.Select(p => ctx.Expand(p.CheckValue)), StringComparer.OrdinalIgnoreCase);
+            foreach (var c in s.Commands.Where(c => !File.Exists(ctx.Expand(c.File)) && !willInstall.Contains(ctx.Expand(c.File))))
+                Add(false, "Komut: " + c.Name, "program bulunamadı: " + c.File);
             statusList.ResumeLayout(true);
         }
 
@@ -712,13 +728,13 @@ namespace MetroKafe.GeneralsLauncher
             grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 365));
 
             var setup = new GameSetup(ctx, t => SetFooter(t));
-            void Tool(string title, string desc, Action action, bool background = true)
+            void Tool(string title, string desc, Action action, bool background = true, SetupEditorForm.Tab? settings = null)
             {
                 var cell = new Panel { Size = new Size(350, 86), Margin = new Padding(0, 0, 15, 14), BackColor = Theme.Panel };
                 cell.Paint += (s, e) => { using (var p = new Pen(Theme.Border)) e.Graphics.DrawRectangle(p, 0, 0, cell.Width - 1, cell.Height - 1); };
                 var btn = Theme.Button(title);
                 btn.Location = new Point(12, 12);
-                btn.Size = new Size(326, 34);
+                btn.Size = new Size(settings == null ? 326 : 280, 34);
                 btn.TextAlign = ContentAlignment.MiddleLeft;
                 var d = Theme.Label(desc, 8.5f, Theme.TextDim);
                 d.Location = new Point(14, 54);
@@ -726,13 +742,25 @@ namespace MetroKafe.GeneralsLauncher
                 btn.Click += (s, e) => RunTool(btn, title, action, background);
                 cell.Controls.Add(btn);
                 cell.Controls.Add(d);
+                if (settings != null)
+                {
+                    // ⚙: bu aracın ne yapacağını düzenle
+                    var gear = Theme.Button("⚙");
+                    gear.Font = Theme.Ui(12f);
+                    gear.Location = new Point(298, 12);
+                    gear.Size = new Size(40, 34);
+                    gear.ForeColor = Theme.Accent;
+                    toolTip.SetToolTip(gear, "Ayarlar: ne yapılacağını düzenle");
+                    gear.Click += (s, e) => OpenSetupEditor(settings.Value);
+                    cell.Controls.Add(gear);
+                }
                 grid.Controls.Add(cell);
             }
 
-            Tool("⚙  Kurulumu şimdi uygula", "Registry, CD-Key ve klasör bağlantılarını oyunu açmadan uygular.", () => setup.PrepareAll());
+            Tool("▶  Kurulumu şimdi uygula", "Registry, klasör bağlantıları ve komutları oyunu açmadan uygular.", () => setup.PrepareAll(), settings: SetupEditorForm.Tab.Registry);
+            Tool("📦  Ön gereksinimleri kur", ".NET, Visual C++, Radmin VPN gibi eksik programları kurar.", () => setup.InstallPrerequisites(ModeMask.All), settings: SetupEditorForm.Tab.Prerequisites);
             Tool("🔍  Dosya bütünlüğü (MD5)", "Oyun dosyalarını MetroKafeHash.md5 listesine göre kontrol eder.", () => { using (var f = new Md5Form(ctx)) f.ShowDialog(this); }, false);
-            Tool("📦  Ön gereksinimleri kur", ".NET Desktop Runtime ve Visual C++ (x86) eksikse kurar.", () => setup.InstallPrerequisites());
-            Tool("🌐  Radmin VPN", "Kurulu değilse kurar, ardından açar.", () => setup.StartRadmin());
+            Tool("↶  Kurulumu geri al", "Bağlantıları ve registry kayıtlarını kaldırır. Kayıt/harita dosyalarına dokunmaz.", UndoSetup, false);
             Tool("🩹  GenPatcher", "Oyun yamaları, çözünürlük ve uyumluluk düzeltmeleri.", () => StartExe(Path.Combine(ctx.Root, "GenPatcher.exe")), false);
             Tool("🗺  World Builder", "Zero Hour harita editörü.", () => StartExe(Path.Combine(ctx.ZhDir, "WorldBuilder.exe")), false);
             Tool("🖱  Masaüstü kısayolu", "Bu launcher için masaüstüne kısayol oluşturur.", () => SetFooter("Kısayol oluşturuldu: " + setup.CreateDesktopShortcut(), Theme.Ok));
@@ -742,6 +770,29 @@ namespace MetroKafe.GeneralsLauncher
 
             b.Wide(grid);
             return b.Panel;
+        }
+
+        void OpenSetupEditor(SetupEditorForm.Tab tab)
+        {
+            using (var f = new SetupEditorForm(ctx, tab))
+                if (f.ShowDialog(this) == DialogResult.OK) SetFooter("Kurulum ayarları kaydedildi", Theme.Ok);
+            if (current == Page.System) RefreshStatus();
+        }
+
+        void UndoSetup()
+        {
+            var s = ctx.Config.Setup;
+            if (MessageBox.Show(this,
+                    $"{s.Links.Count} klasör bağlantısı ve {s.Registry.Count} registry değeri kaldırılacak.\n\n" +
+                    "Bağlantıların gösterdiği klasörlere (kayıtlar, haritalar) ve kurulu programlara dokunulmaz.\n" +
+                    "Oyunu tekrar başlattığınızda hepsi yeniden kurulur.\n\nDevam edilsin mi?",
+                    "Kurulumu geri al", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
+            try
+            {
+                new GameSetup(ctx, t => SetFooter(t)).Undo();
+                SetFooter("Kurulum geri alındı", Theme.Ok);
+            }
+            catch (Exception ex) { SetFooter("Hata: " + ex.Message, Theme.Bad); }
         }
 
         void StartExe(string path)
@@ -806,12 +857,13 @@ namespace MetroKafe.GeneralsLauncher
                 c.ExtraArgs = tbExtraArgs.Text.Trim();
                 c.CloseAfterLaunch = tgClose.Checked;
                 c.ApplyRegistry = tgReg.Checked;
-                c.RunCdKeyFixer = tgCdKey.Checked;
+                c.RunCommands = tgCmds.Checked;
                 c.LinkDocuments = tgDocs.Checked;
                 c.InstallPrerequisites = tgPrereq.Checked;
-                c.UseRadmin = tgRadmin.Checked;
+                c.EnableLog = tgLog.Checked;
+                ctx.Log.Enabled = c.EnableLog;
                 c.DocumentsPath = tbDocs.Text.Trim();
-                c.RegOriginalRoot = tbRegRoot.Text.Trim();
+
                 ctx.SaveConfig();
 
                 ctx.Log.Write("Ayarlar kaydedildi");
