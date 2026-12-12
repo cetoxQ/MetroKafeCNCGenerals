@@ -1,0 +1,35 @@
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.IO;
+using System.Windows.Forms;
+
+namespace MetroKafe.GeneralsLauncher
+{
+    /// <summary>Geliştirme: --screenshot klasör  →  pencereleri PNG olarak çizer (hiçbir ayar değiştirmez).</summary>
+    static class Screenshots
+    {
+        public static void Render(GameContext ctx, string dir)
+        {
+            Directory.CreateDirectory(dir);
+            using (var main = new MainForm(ctx)) Capture(main, Path.Combine(dir, "main.png"));
+            using (var main = new MainForm(ctx)) { main.PreviewStates(); Capture(main, Path.Combine(dir, "main_busy.png")); }
+            foreach (SettingsForm.Page page in System.Enum.GetValues(typeof(SettingsForm.Page)))
+                using (var f = new SettingsForm(ctx, page)) Capture(f, Path.Combine(dir, "settings_" + page + ".png"));
+        }
+
+        static void Capture(Form f, string file)
+        {
+            f.StartPosition = FormStartPosition.Manual;
+            f.Location = new Point(-5000, -5000);
+            f.ShowInTaskbar = false;
+            f.Show();
+            Application.DoEvents();
+            using (var bmp = new Bitmap(f.Width, f.Height))
+            {
+                f.DrawToBitmap(bmp, new Rectangle(Point.Empty, f.Size));
+                bmp.Save(file, ImageFormat.Png);
+            }
+            f.Hide();
+        }
+    }
+}
