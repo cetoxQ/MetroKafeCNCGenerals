@@ -30,14 +30,15 @@ namespace MetroKafe.GeneralsLauncher
                 return;
             }
 
-            new System.Threading.Thread(Updater.CleanupLeftovers) { IsBackground = true }.Start();
-
             // Arayüzsüz güncelleme (toplu dağıtım için): sonucu log'a yazar, çıkış kodu 0 = güncel/güncellendi
             if (updateNow)
             {
+                Updater.CleanupLeftovers(); // süreç hemen kapanacağı için arka planda değil, burada temizle
                 Environment.ExitCode = UpdateSilently(ctx);
                 return;
             }
+
+            new System.Threading.Thread(Updater.CleanupLeftovers) { IsBackground = true }.Start();
 
             Application.ThreadException += (s, e) => ShowCrash(ctx, e.Exception);
             AppDomain.CurrentDomain.UnhandledException += (s, e) => ShowCrash(ctx, e.ExceptionObject as Exception);
