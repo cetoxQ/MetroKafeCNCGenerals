@@ -265,6 +265,7 @@ namespace MetroKafe.GeneralsLauncher
                     case PrereqEntry.CheckAlways: return false;
                     case PrereqEntry.CheckFile: return PathExists(ctx.Expand(e.CheckValue), file: true);
                     case PrereqEntry.CheckRegistry: return RegistryCheck(e.CheckValue);
+                    case PrereqEntry.CheckVersion: return VersionCheck(e);
                     default: return PathExists(ctx.Expand(e.CheckValue), file: false);
                 }
             }
@@ -301,12 +302,48 @@ namespace MetroKafe.GeneralsLauncher
             }
         }
 
+        // Kurulu sürüm (registry değeri ya da dosya sürümü) kurulum dosyasının sürümünden eski değilse kurulu sayılır.
+        // Kurulum dosyası yoksa ya da sürümü okunamıyorsa kurulu sürümün var olması yeterli.
+        bool VersionCheck(PrereqEntry e)
+        {
+            Version installed = InstalledVersion(e.CheckValue);
+            if (installed == null) return false;
+            string file = ctx.Expand(e.File);
+            Version offered = File.Exists(file) ? ParseVersion(FileVersionInfo.GetVersionInfo(file).ProductVersion) : null;
+            return offered == null || installed >= offered;
+        }
+
+        public Version InstalledVersion(string spec)
+        {
+            if (string.IsNullOrWhiteSpace(spec)) return null;
+            if (!spec.StartsWith("HK", StringComparison.OrdinalIgnoreCase))
+            {
+                string path = ctx.Expand(spec);
+                return File.Exists(path) ? ParseVersion(FileVersionInfo.GetVersionInfo(path).ProductVersion) : null;
+            }
+            int first = spec.IndexOf('\\'), last = spec.LastIndexOf('\\');
+            if (first < 0 || last <= first) return null;
+            using (var h = OpenHive(spec.Substring(0, first)))
+            using (var k = h.OpenSubKey(spec.Substring(first + 1, last - first - 1)))
+            {
+                string name = spec.Substring(last + 1);
+                return ParseVersion(Convert.ToString(k?.GetValue(name == "@" ? "" : name), CultureInfo.InvariantCulture));
+            }
+        }
+
+        // "v14.51.36247.00", "14.52.37025.0", "10.0.10 (abc)" → Version
+        static Version ParseVersion(string s)
+        {
+            var m = System.Text.RegularExpressions.Regex.Match(s ?? "", @"\d+(\.\d+){1,3}");
+            return m.Success && Version.TryParse(m.Value, out var v) ? v : null;
+        }
+
         public void InstallPrerequisites(ModeMask mode)
         {
             foreach (var p in Setup.Prerequisites.Where(p => (p.Modes & mode) != 0))
             {
                 cancel.ThrowIfCancellationRequested();
-                if (PrereqInstalled(p)) continue;
+                if (PrereqInstalled(p)) { ctx.Log.Write(p.Name + " zaten kurulu, atlandı"); continue; }
                 string file = ctx.Expand(p.File);
                 if (!File.Exists(file)) { Status($"UYARI: {p.Name} kurulum dosyası yok ({p.File})"); continue; }
                 Status(p.Name + " kuruluyor (birkaç dakika sürebilir)...");

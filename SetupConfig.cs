@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -83,7 +83,8 @@ namespace MetroKafe.GeneralsLauncher
 
     class PrereqEntry
     {
-        public const string CheckFolder = "klasor", CheckFile = "dosya", CheckRegistry = "registry", CheckAlways = "her-zaman";
+        public const string CheckFolder = "klasor", CheckFile = "dosya", CheckRegistry = "registry", CheckVersion = "surum", CheckAlways = "her-zaman";
+        public static readonly string[] CheckTypes = { CheckFolder, CheckFile, CheckRegistry, CheckVersion, CheckAlways };
 
         public string Name = "";
         public string File = "";
@@ -142,6 +143,10 @@ namespace MetroKafe.GeneralsLauncher
                     s.Prerequisites.Add(new PrereqEntry { Name = F(f, 0), File = F(f, 1), Args = F(f, 2), CheckType = F(f, 3, PrereqEntry.CheckFolder).ToLowerInvariant(), CheckValue = F(f, 4), Modes = ModesField(f, 5) });
             else { s.Prerequisites = DefaultPrerequisites(ctx); migrated = true; }
 
+            // v1.2.1 ve öncesi: VC++ yalnızca "Installed=1" ile kontrol ediliyordu, eski sürüm kuruluysa yenisi hiç kurulmuyordu
+            foreach (var e in s.Prerequisites.Where(e => e.CheckType == PrereqEntry.CheckRegistry && string.Equals(e.CheckValue, VcInstalledOld, StringComparison.OrdinalIgnoreCase)))
+            { e.CheckType = PrereqEntry.CheckVersion; e.CheckValue = VcVersion; migrated = true; }
+
             return s;
         }
 
@@ -181,15 +186,19 @@ namespace MetroKafe.GeneralsLauncher
                 sb.AppendLine($"Komut={Clean(e.Name)}|{Clean(e.File)}|{Clean(e.Args)}|{(e.Wait ? "evet" : "hayir")}|{e.Delay}|{Modes.ToText(e.Modes)}");
 
             sb.AppendLine();
-            sb.AppendLine("; Kurulum = Ad | Kurulum dosyası | Parametreler | Kontrol (klasor/dosya/registry/her-zaman) | Kontrol değeri | Modlar");
+            sb.AppendLine("; Kurulum = Ad | Kurulum dosyası | Parametreler | Kontrol (klasor/dosya/registry/surum/her-zaman) | Kontrol değeri | Modlar");
             sb.AppendLine(";   klasor/dosya: yol (son parçada * kullanılabilir, örn. ...\\9.0.*)");
             sb.AppendLine(";   registry: HKLM\\Anahtar\\DeğerAdı=beklenen  (=beklenen yazılmazsa değerin varlığı yeterli)");
+            sb.AppendLine(";   surum: HKLM\\Anahtar\\DeğerAdı ya da dosya yolu; kurulu sürüm kurulum dosyasının sürümünden eskiyse kurulur");
             sb.AppendLine("[" + SecPre + "]");
             foreach (var e in Prerequisites)
                 sb.AppendLine($"Kurulum={Clean(e.Name)}|{Clean(e.File)}|{Clean(e.Args)}|{Clean(e.CheckType)}|{Clean(e.CheckValue)}|{Modes.ToText(e.Modes)}");
         }
 
         // ------------------------------------------------------------------ varsayılanlar
+
+        const string VcKey = @"HKLM\SOFTWARE\WOW6432Node\Microsoft\VisualStudio\14.0\VC\Runtimes\x86";
+        const string VcInstalledOld = VcKey + @"\Installed=1", VcVersion = VcKey + @"\Version";
 
         const string EaKey = @"SOFTWARE\WOW6432Node\Electronic Arts\EA Games";
 
@@ -266,8 +275,8 @@ namespace MetroKafe.GeneralsLauncher
                 Name = "Visual C++ 2015-2022 (x86)",
                 File = @".\VC_redist.x86.exe",
                 Args = "/install /quiet /norestart",
-                CheckType = PrereqEntry.CheckRegistry,
-                CheckValue = @"HKLM\SOFTWARE\WOW6432Node\Microsoft\VisualStudio\14.0\VC\Runtimes\x86\Installed=1",
+                CheckType = PrereqEntry.CheckVersion,
+                CheckValue = VcVersion,
                 Modes = ModeMask.Go
             });
 

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -35,7 +35,7 @@ namespace MetroKafe.GeneralsLauncher
             "Başlatırken yazılacak registry değerleri — regedit gibi: solda anahtarlar, sağda değerler. Sağ tık menüsü, F2 (yeniden adlandır) ve Delete çalışır. Toplu ekleme için \".reg olarak düzenle\" veya \".reg dosyasından aktar\".",
             "mklink /J ile kurulan klasör bağlantıları. Bağlantı yerinde gerçek bir klasör varsa silinmez, yedeklenir (en fazla 3 yedek).",
             "Hazırlıkta sırayla çalışan programlar. \"Bekle\" işaretli olanlar bitene kadar (en çok 60 sn) beklenir; işaretsiz olanlar açık kalır ve zaten çalışıyorsa tekrar açılmaz.",
-            "Oyun açılmadan önce kurulması gereken programlar. Kontrol sağlanıyorsa (kurulu görünüyorsa) kurulum atlanır. \"her-zaman\" her başlatmada kurar.",
+            "Oyun açılmadan önce kurulması gereken programlar. Kontrol sağlanıyorsa (kurulu görünüyorsa) kurulum atlanır. \"surum\" kurulu sürüm (registry değeri ya da dosya) kurulum dosyasından eskiyse kurar. \"her-zaman\" her başlatmada kurar.",
             "Yollarda kullanabileceğiniz kısaltmalar. Ayrıca tüm Windows ortam değişkenleri (%TEMP%, %COMPUTERNAME% ...) kullanılabilir."
         };
 
@@ -389,7 +389,7 @@ namespace MetroKafe.GeneralsLauncher
             g.Columns.Add(TextCol("Ad", 20));
             g.Columns.Add(TextCol("Kurulum dosyası", 28));
             g.Columns.Add(TextCol("Parametreler", 16));
-            g.Columns.Add(Combo("Kontrol", 11, PrereqEntry.CheckFolder, PrereqEntry.CheckFile, PrereqEntry.CheckRegistry, PrereqEntry.CheckAlways));
+            g.Columns.Add(Combo("Kontrol", 11, PrereqEntry.CheckTypes));
             g.Columns.Add(TextCol("Kontrol değeri", 34));
             AddModeColumns(g);
             foreach (var e in work.Prerequisites)
@@ -398,7 +398,7 @@ namespace MetroKafe.GeneralsLauncher
                 r.Cells["Ad"].Value = e.Name;
                 r.Cells["Kurulum dosyası"].Value = e.File;
                 r.Cells["Parametreler"].Value = e.Args;
-                r.Cells["Kontrol"].Value = new[] { PrereqEntry.CheckFolder, PrereqEntry.CheckFile, PrereqEntry.CheckRegistry, PrereqEntry.CheckAlways }.Contains(e.CheckType) ? e.CheckType : PrereqEntry.CheckFolder;
+                r.Cells["Kontrol"].Value = PrereqEntry.CheckTypes.Contains(e.CheckType) ? e.CheckType : PrereqEntry.CheckFolder;
                 r.Cells["Kontrol değeri"].Value = e.CheckValue;
                 SetModes(r, e.Modes);
             }
@@ -489,7 +489,7 @@ namespace MetroKafe.GeneralsLauncher
                     break;
                 default:
                     var p = ReadPrereq(r);
-                    text = $"{ctx.Expand(p.File)} {ctx.Expand(p.Args)}   •   kontrol: {(p.CheckType == PrereqEntry.CheckRegistry ? p.CheckValue : ctx.Expand(p.CheckValue))}";
+                    text = $"{ctx.Expand(p.File)} {ctx.Expand(p.Args)}   •   kontrol: {(p.CheckValue.StartsWith("HK", StringComparison.OrdinalIgnoreCase) ? p.CheckValue : ctx.Expand(p.CheckValue))}";
                     break;
             }
             resolved.Text = "▶  " + text;

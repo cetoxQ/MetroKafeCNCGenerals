@@ -22,7 +22,7 @@ Ne yapılacağı tamamen `MetroKafeLauncher.ini` içindeki listelerden gelir ve 
 |---|---|
 | Registry | Kurulum yolu, dil, sürüm, CD-Key (ilk açılışta `MetroKafeReg.reg` dosyasından aktarılır) |
 | Klasör bağlantıları | `Belgeler` içindeki kayıt/harita klasörleri ve `%LOCALAPPDATA%\genonline` (gerçek klasör varsa silinmez, yedeklenir; en fazla 3 yedek) |
-| Ön gereksinimler | .NET Desktop Runtime (x86), Visual C++ (x86), Radmin VPN — yalnızca kurulu değilse kurulur |
+| Ön gereksinimler | .NET Desktop Runtime (x86), Visual C++ (x86), Radmin VPN — yalnızca kurulu değilse kurulur; `surum` kontrolünde kurulu sürüm kurulum dosyasından eskiyse güncellenir |
 | Komutlar | CD-Key Fixer, Radmin VPN arayüzü |
 
 Registry sekmesi regedit gibi çalışır: solda anahtar ağacı, sağda değerler (sağ tık menüsü, F2, Delete). Toplu ekleme için **.reg olarak düzenle** ile tüm liste regedit biçiminde metin olarak düzenlenebilir ya da **.reg dosyasından aktar** ile bir .reg dosyası eklenebilir. Mod bilgisi .reg metninde `; modlar: GO` yorum satırıyla taşınır.
