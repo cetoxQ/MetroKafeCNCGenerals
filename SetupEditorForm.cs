@@ -19,6 +19,8 @@ namespace MetroKafe.GeneralsLauncher
         readonly GameContext ctx;
         readonly SetupConfig work;
         readonly Dictionary<Tab, DataGridView> grids = new Dictionary<Tab, DataGridView>();
+        RegistryEditorPanel registry;
+        internal RegistryEditorPanel Registry => registry;
         readonly Dictionary<Tab, Button> tabButtons = new Dictionary<Tab, Button>();
         readonly Panel gridHost = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Back, Padding = new Padding(20, 6, 20, 0) };
         readonly Label hint = Theme.Label("", 9f, Theme.TextDim);
@@ -30,7 +32,7 @@ namespace MetroKafe.GeneralsLauncher
 
         static readonly string[] Hints =
         {
-            "Başlatırken yazılacak registry değerleri. Anahtarlar regedit'te göründüğü gibi yazılır (32 bit oyunlar için SOFTWARE\\WOW6432Node\\...). DWORD değerleri 0x ile onaltılık veya ondalık yazılabilir.",
+            "Başlatırken yazılacak registry değerleri — regedit gibi: solda anahtarlar, sağda değerler. Sağ tık menüsü, F2 (yeniden adlandır) ve Delete çalışır. Toplu ekleme için \".reg olarak düzenle\" veya \".reg dosyasından aktar\".",
             "mklink /J ile kurulan klasör bağlantıları. Bağlantı yerinde gerçek bir klasör varsa silinmez, yedeklenir (en fazla 3 yedek).",
             "Hazırlıkta sırayla çalışan programlar. \"Bekle\" işaretli olanlar bitene kadar (en çok 60 sn) beklenir; işaretsiz olanlar açık kalır ve zaten çalışıyorsa tekrar açılmaz.",
             "Oyun açılmadan önce kurulması gereken programlar. Kontrol sağlanıyorsa (kurulu görünüyorsa) kurulum atlanır. \"her-zaman\" her başlatmada kurar.",
@@ -62,7 +64,6 @@ namespace MetroKafe.GeneralsLauncher
             Controls.Add(BuildFooter());
             Controls.Add(BuildHeader());
 
-            grids[Tab.Registry] = BuildRegistryGrid();
             grids[Tab.Links] = BuildLinksGrid();
             grids[Tab.Commands] = BuildCommandsGrid();
             grids[Tab.Prerequisites] = BuildPrereqGrid();
@@ -73,6 +74,9 @@ namespace MetroKafe.GeneralsLauncher
                 gridHost.Controls.Add(g);
                 g.BringToFront();
             }
+            registry = new RegistryEditorPanel(ctx, work.Registry, SetFooter) { Visible = false };
+            gridHost.Controls.Add(registry);
+            registry.BringToFront();
 
             ResumeLayout(true);
             ShowTab(start);
@@ -81,7 +85,7 @@ namespace MetroKafe.GeneralsLauncher
 
         protected override void OnKeyDown(KeyEventArgs e)
         {
-            if (e.KeyCode == Keys.Escape && !(ActiveControl is DataGridViewTextBoxEditingControl)) { DialogResult = DialogResult.Cancel; Close(); }
+            if (e.KeyCode == Keys.Escape && !(ActiveControl is DataGridViewTextBoxEditingControl) && registry?.IsEditingText != true) { DialogResult = DialogResult.Cancel; Close(); }
             base.OnKeyDown(e);
         }
 
@@ -203,6 +207,8 @@ namespace MetroKafe.GeneralsLauncher
         {
             current = tab;
             foreach (var kv in grids) kv.Value.Visible = kv.Key == tab;
+            registry.Visible = tab == Tab.Registry;
+            toolbar.Visible = tab != Tab.Registry; // registry panelinin kendi araç çubuğu var
             foreach (var kv in tabButtons)
             {
                 bool active = kv.Key == tab;
@@ -318,40 +324,6 @@ namespace MetroKafe.GeneralsLauncher
 
         // ------------------------------------------------------------------ sekmeler
 
-        DataGridView BuildRegistryGrid()
-        {
-            var g = NewGrid();
-            g.Columns.Add(StatusColumn());
-            g.Columns.Add(Combo("Kök", 9, "HKLM", "HKCU"));
-            g.Columns.Add(TextCol("Anahtar", 48));
-            g.Columns.Add(TextCol("Değer adı", 16));
-            g.Columns.Add(Combo("Tür", 11, "SZ", "EXPAND_SZ", "DWORD"));
-            g.Columns.Add(TextCol("Değer", 30));
-            AddModeColumns(g);
-            foreach (var e in work.Registry) FillRow(g, g.Rows[g.Rows.Add()], e);
-            return g;
-        }
-
-        static void FillRow(DataGridView g, DataGridViewRow r, RegEntry e)
-        {
-            r.Cells["Kök"].Value = e.Hive.ToUpperInvariant() == "HKCU" ? "HKCU" : "HKLM";
-            r.Cells["Anahtar"].Value = e.Key;
-            r.Cells["Değer adı"].Value = e.Name;
-            r.Cells["Tür"].Value = new[] { "SZ", "EXPAND_SZ", "DWORD" }.Contains(e.Type) ? e.Type : "SZ";
-            r.Cells["Değer"].Value = e.Value;
-            SetModes(r, e.Modes);
-        }
-
-        static RegEntry ReadReg(DataGridViewRow r) => new RegEntry
-        {
-            Hive = Str(r, "Kök") == "" ? "HKLM" : Str(r, "Kök"),
-            Key = Str(r, "Anahtar").Trim('\\'),
-            Name = Str(r, "Değer adı"),
-            Type = Str(r, "Tür") == "" ? "SZ" : Str(r, "Tür"),
-            Value = Str(r, "Değer"),
-            Modes = GetModes(r)
-        };
-
         DataGridView BuildLinksGrid()
         {
             var g = NewGrid();
@@ -461,7 +433,8 @@ namespace MetroKafe.GeneralsLauncher
 
         void RefreshAllStatus()
         {
-            foreach (var tab in new[] { Tab.Registry, Tab.Links, Tab.Commands, Tab.Prerequisites })
+            registry?.RefreshStatus();
+            foreach (var tab in new[] { Tab.Links, Tab.Commands, Tab.Prerequisites })
                 foreach (DataGridViewRow r in grids[tab].Rows) RefreshRowStatus(r);
         }
 
@@ -471,13 +444,7 @@ namespace MetroKafe.GeneralsLauncher
             var setup = new GameSetup(ctx);
             bool? ok;
             string tip;
-            if (g == grids[Tab.Registry])
-            {
-                var e = ReadReg(r);
-                ok = setup.RegistryStatus(e);
-                tip = ok == true ? "Registry'de bu değer var" : ok == false ? "Registry'de yok veya farklı — başlatınca yazılır" : "Değer geçersiz (DWORD sayı olmalı)";
-            }
-            else if (g == grids[Tab.Links])
+            if (g == grids[Tab.Links])
             {
                 ok = setup.LinkStatus(ReadLink(r));
                 tip = ok == true ? "Bağlantı doğru hedefi gösteriyor" : "Bağlantı yok veya başka yeri gösteriyor — başlatınca kurulur";
@@ -508,14 +475,10 @@ namespace MetroKafe.GeneralsLauncher
         {
             var g = grids.TryGetValue(current, out var gg) ? gg : null;
             var r = g?.CurrentRow;
-            if (r == null || current == Tab.Variables) { resolved.Text = ""; return; }
+            if (r == null || current == Tab.Variables || current == Tab.Registry) { resolved.Text = ""; return; }
             string text;
             switch (current)
             {
-                case Tab.Registry:
-                    var reg = ReadReg(r);
-                    text = $"{reg.Hive}\\{reg.Key}  →  {(reg.Name == "@" ? "(Varsayılan)" : reg.Name)} = {(reg.Type == "DWORD" ? reg.Value : ctx.Expand(reg.Value))}";
-                    break;
                 case Tab.Links:
                     var l = ReadLink(r);
                     text = $"{ctx.Expand(l.Link)}  →  {ctx.Expand(l.Target)}";
@@ -541,13 +504,12 @@ namespace MetroKafe.GeneralsLauncher
             var r = g.Rows[i];
             switch (current)
             {
-                case Tab.Registry: FillRow(g, r, new RegEntry { Key = @"SOFTWARE\WOW6432Node\" }); break;
                 case Tab.Links: SetModes(r, ModeMask.All); break;
                 case Tab.Commands: r.Cells["Bekle"].Value = true; r.Cells["Gecikme"].Value = "0"; SetModes(r, ModeMask.All); break;
                 case Tab.Prerequisites: r.Cells["Kontrol"].Value = PrereqEntry.CheckFolder; r.Cells["Kurulum dosyası"].Value = @".\"; SetModes(r, ModeMask.All); break;
             }
             RefreshRowStatus(r);
-            g.CurrentCell = r.Cells[current == Tab.Registry ? 2 : 1];
+            g.CurrentCell = r.Cells[1];
             g.BeginEdit(true);
         }
 
@@ -576,17 +538,13 @@ namespace MetroKafe.GeneralsLauncher
         void ResetDefaults()
         {
             string what = tabButtons[current].Text;
-            string extra = current == Tab.Registry && File.Exists(ctx.RegFile) ? "\n\nKayıtlar MetroKafeReg.reg dosyasından yeniden aktarılacak." : "";
-            if (MessageBox.Show(this, $"\"{what}\" listesi varsayılan haline döndürülsün mü?{extra}\n(KAYDET'e basmadan dosyaya yazılmaz.)",
+            if (MessageBox.Show(this, $"\"{what}\" listesi varsayılan haline döndürülsün mü?\n(KAYDET'e basmadan dosyaya yazılmaz.)",
                     "Varsayılanlara dön", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
 
             var g = grids[current];
             g.Rows.Clear();
             switch (current)
             {
-                case Tab.Registry:
-                    foreach (var e in SetupConfig.DefaultRegistry(ctx, ctx.Config)) FillRow(g, g.Rows[g.Rows.Add()], e);
-                    break;
                 case Tab.Links:
                     foreach (var e in SetupConfig.DefaultLinks())
                     {
@@ -620,14 +578,14 @@ namespace MetroKafe.GeneralsLauncher
             foreach (var g in grids.Values) g.EndEdit();
 
             var s = new SetupConfig();
-            foreach (DataGridViewRow r in grids[Tab.Registry].Rows)
+            if (!registry.TryGetEntries(out var regs, out string regError))
             {
-                var e = ReadReg(r);
-                if (e.Key.Length == 0 && e.Name.Length == 0) continue;
-                if (e.Key.Length == 0 || e.Name.Length == 0) { Invalid(Tab.Registry, r, "Anahtar ve değer adı boş olamaz (varsayılan değer için @ yazın)"); return; }
-                if (e.Type == "DWORD" && !IsDword(e.Value)) { Invalid(Tab.Registry, r, "DWORD değeri sayı olmalı (örn. 0x00010004 veya 65540)"); return; }
-                s.Registry.Add(e);
+                ShowTab(Tab.Registry);
+                // .reg metni hatasını panel zaten gösterdi (satır numarasıyla)
+                if (!regError.StartsWith("Registry .reg")) SetFooter(regError, Theme.Bad);
+                return;
             }
+            s.Registry = regs;
             foreach (DataGridViewRow r in grids[Tab.Links].Rows)
             {
                 var e = ReadLink(r);
@@ -660,14 +618,6 @@ namespace MetroKafe.GeneralsLauncher
                 Close();
             }
             catch (Exception ex) { SetFooter("Kaydedilemedi: " + ex.Message, Theme.Bad); }
-        }
-
-        static bool IsDword(string v)
-        {
-            v = (v ?? "").Trim();
-            return v.StartsWith("0x", StringComparison.OrdinalIgnoreCase)
-                ? uint.TryParse(v.Substring(2), System.Globalization.NumberStyles.HexNumber, null, out _)
-                : uint.TryParse(v, out _);
         }
 
         void Invalid(Tab tab, DataGridViewRow r, string message)

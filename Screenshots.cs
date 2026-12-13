@@ -17,6 +17,11 @@ namespace MetroKafe.GeneralsLauncher
                 using (var f = new SettingsForm(ctx, page)) Capture(f, Path.Combine(dir, "settings_" + page + ".png"));
             foreach (SetupEditorForm.Tab tab in System.Enum.GetValues(typeof(SetupEditorForm.Tab)))
                 using (var f = new SetupEditorForm(ctx, tab)) Capture(f, Path.Combine(dir, "setup_" + tab + ".png"));
+            using (var f = new SetupEditorForm(ctx, SetupEditorForm.Tab.Registry))
+            {
+                f.Shown += (s, e) => f.Registry.PreviewTextMode();
+                Capture(f, Path.Combine(dir, "setup_RegistryText.png"));
+            }
         }
 
         static void Capture(Form f, string file)

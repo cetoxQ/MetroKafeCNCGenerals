@@ -215,54 +215,15 @@ namespace MetroKafe.GeneralsLauncher
         }
 
         /// <summary>
-        /// .reg dosyasını satırlara çevirir. Eski kurulumdan kalan "Uninstall" kayıtları alınmaz;
-        /// eski kök yol (Z:\...) ".\" ile değiştirilir.
+        /// .reg dosyasını satırlara çevirir (ilk açılıştaki geçiş için). Eski kurulumdan kalan "Uninstall"
+        /// kayıtları alınmaz; eski kök yol (Z:\...) ".\" ile değiştirilir.
         /// </summary>
         public static List<RegEntry> ImportRegFile(string path, string originalRoot)
         {
-            var list = new List<RegEntry>();
-            if (!File.Exists(path)) return list;
-            string hive = null, key = null;
-            string root = (originalRoot ?? "").TrimEnd('\\');
-
-            foreach (var raw in File.ReadAllLines(path)) // BOM'dan UTF-16'yı kendisi tanır
-            {
-                string line = raw.Trim();
-                if (line.StartsWith("[") && line.EndsWith("]"))
-                {
-                    string full = line.Substring(1, line.Length - 2);
-                    int slash = full.IndexOf('\\');
-                    string h = slash < 0 ? full : full.Substring(0, slash);
-                    hive = h.Equals("HKEY_LOCAL_MACHINE", StringComparison.OrdinalIgnoreCase) ? "HKLM"
-                         : h.Equals("HKEY_CURRENT_USER", StringComparison.OrdinalIgnoreCase) ? "HKCU" : null;
-                    key = slash < 0 ? "" : full.Substring(slash + 1);
-                    if (key.IndexOf(@"\Uninstall\", StringComparison.OrdinalIgnoreCase) >= 0) hive = null;
-                    continue;
-                }
-                if (hive == null || line.Length == 0 || line.StartsWith(";")) continue;
-
-                var m = Regex.Match(line, "^(@|\"(?<name>(?:[^\"\\\\]|\\\\.)*)\")=(?<val>.*)$");
-                if (!m.Success) continue;
-                var e = new RegEntry { Hive = hive, Key = key, Name = m.Groups[1].Value == "@" ? "@" : Unescape(m.Groups["name"].Value) };
-                string val = m.Groups["val"].Value.Trim();
-                if (val.StartsWith("dword:", StringComparison.OrdinalIgnoreCase))
-                {
-                    e.Type = "DWORD";
-                    e.Value = "0x" + val.Substring(6).Trim().ToUpperInvariant();
-                }
-                else if (val.StartsWith("\"") && val.EndsWith("\"") && val.Length >= 2)
-                {
-                    e.Value = Unescape(val.Substring(1, val.Length - 2));
-                    if (root.Length > 0 && e.Value.StartsWith(root, StringComparison.OrdinalIgnoreCase))
-                        e.Value = "." + e.Value.Substring(root.Length);
-                }
-                else continue; // hex: vb. türler desteklenmiyor
-                list.Add(e);
-            }
-            return list;
+            if (!File.Exists(path)) return new List<RegEntry>();
+            // File.ReadAllText BOM'dan UTF-16'yı kendisi tanır
+            return RegText.Parse(File.ReadAllText(path), originalRoot, out _, skipUninstall: true);
         }
-
-        static string Unescape(string s) => s.Replace("\\\\", "\u0001").Replace("\\\"", "\"").Replace("\u0001", "\\");
 
         public static List<LinkEntry> DefaultLinks() => new List<LinkEntry>
         {

@@ -25,6 +25,10 @@ Ne yapılacağı tamamen `MetroKafeLauncher.ini` içindeki listelerden gelir ve 
 | Ön gereksinimler | .NET Desktop Runtime (x86), Visual C++ (x86), Radmin VPN — yalnızca kurulu değilse kurulur |
 | Komutlar | CD-Key Fixer, Radmin VPN arayüzü |
 
+Registry sekmesi regedit gibi çalışır: solda anahtar ağacı, sağda değerler (sağ tık menüsü, F2, Delete). Toplu ekleme için **.reg olarak düzenle** ile tüm liste regedit biçiminde metin olarak düzenlenebilir ya da **.reg dosyasından aktar** ile bir .reg dosyası eklenebilir. Mod bilgisi .reg metninde `; modlar: GO` yorum satırıyla taşınır.
+
+![Registry](screenshots/setup_Registry.png)
+
 Her satır için hangi modda (LAN / C&C:Online / Generals:Online) çalışacağı seçilir. Yollarda `.\` launcher'ın bulunduğu klasör demektir; `%BELGELER%`, `%LOCALAPPDATA%`, `%PROGRAMFILES(X86)%` ve tüm Windows ortam değişkenleri kullanılabilir.
 
 | | |
