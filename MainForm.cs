@@ -94,6 +94,7 @@ namespace MetroKafe.GeneralsLauncher
                 SetStatus("Yönetici yetkisi yok! Sağ tık → Yönetici olarak çalıştır", true);
             else if (!File.Exists(ctx.ZhExe))
                 SetStatus("Zero Hour bulunamadı! Launcher oyun klasöründe olmalı", true);
+            RefreshMissing();
             idleStatus = status;
             idleWarning = statusIsWarning;
             idleTimer.Tick += (s, e) =>
@@ -170,6 +171,27 @@ namespace MetroKafe.GeneralsLauncher
             catch { }
             using (var s = typeof(MainForm).Assembly.GetManifestResourceStream("background.png"))
                 return new Bitmap(Image.FromStream(s));
+        }
+
+        // Mod için eksik oyun dosyası (yoksa null). Her çizimde diske gitmemek için önbellekte; pencere öne gelince yenilenir.
+        readonly Dictionary<PlayMode, string> missing = new Dictionary<PlayMode, string>();
+
+        void RefreshMissing()
+        {
+            foreach (PlayMode m in Enum.GetValues(typeof(PlayMode)))
+            {
+                string file = !File.Exists(ctx.ZhExe) ? ctx.ZhExe
+                            : m == PlayMode.GenOnline && !File.Exists(ctx.GenOnlineExe) ? ctx.GenOnlineExe
+                            : null;
+                missing[m] = file == null ? null : file.Substring(ctx.Root.Length).TrimStart('\\');
+            }
+            Invalidate();
+        }
+
+        protected override void OnActivated(EventArgs e)
+        {
+            base.OnActivated(e);
+            RefreshMissing();
         }
 
         void Card(float x1, float y1, float x2, float y2, PlayMode mode, Color accent, string tip) =>
@@ -249,6 +271,11 @@ namespace MetroKafe.GeneralsLauncher
                 using (var dim = new SolidBrush(Color.FromArgb(150, 0, 0, 0))) g.FillRectangle(dim, r);
                 return;
             }
+            if (busyCard == null && missing.TryGetValue(s.Mode, out var lost) && lost != null)
+            {
+                DrawMissingCard(g, r, isHover, lost);
+                return;
+            }
             if (!isHover && busyCard != s) return;
 
             // dış parıltı
@@ -312,6 +339,38 @@ namespace MetroKafe.GeneralsLauncher
                 using (var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
                 using (var tb = new SolidBrush(s.Accent))
                     g.DrawString(label, f, tb, badge, sf);
+            }
+        }
+
+        // Oyun dosyası yoksa: kart karartılır, "BAŞLAT" yerine her zaman görünen kırmızı "OYUN BULUNAMADI" rozeti
+        void DrawMissingCard(Graphics g, RectangleF r, bool isHover, string file)
+        {
+            float k = Zoom;
+            Color red = Color.FromArgb(235, 70, 55);
+            using (var dim = new SolidBrush(Color.FromArgb(isHover ? 120 : 140, 0, 0, 0))) g.FillRectangle(dim, r);
+            if (isHover)
+                using (var pen = new Pen(Color.FromArgb(200, red), 2.5f * k))
+                using (var path = RoundRect(r, 10 * k)) g.DrawPath(pen, path);
+
+            string label = "✖  OYUN BULUNAMADI";
+            using (var f = new Font("Bahnschrift SemiBold", 22 * k, GraphicsUnit.Pixel))
+            using (var fs = new Font("Bahnschrift", 13 * k, GraphicsUnit.Pixel))
+            using (var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
+            {
+                var size = g.MeasureString(label, f);
+                var badge = new RectangleF(r.X + r.Width / 2 - (size.Width + 36 * k) / 2, r.Y + r.Height * 0.47f, size.Width + 36 * k, size.Height + 12 * k);
+                using (var path = RoundRect(badge, badge.Height / 2))
+                {
+                    using (var b = new SolidBrush(Color.FromArgb(225, 20, 8, 8))) g.FillPath(b, path);
+                    using (var p = new Pen(red, 2f * k)) g.DrawPath(p, path);
+                }
+                using (var tb = new SolidBrush(red)) g.DrawString(label, f, tb, badge, sf);
+
+                // eksik dosya, rozetin altında
+                var sub = new RectangleF(r.X + 12 * k, badge.Bottom + 6 * k, r.Width - 24 * k, 40 * k);
+                using (var tb = new SolidBrush(Color.FromArgb(220, 255, 210, 200)))
+                using (var sf2 = new StringFormat { Alignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisPath })
+                    g.DrawString(file + " yok", fs, tb, sub, sf2);
             }
         }
 
@@ -492,6 +551,13 @@ namespace MetroKafe.GeneralsLauncher
         void StartMode(PlayMode mode)
         {
             if (busyCard != null) return;
+
+            RefreshMissing();
+            if (missing[mode] != null)
+            {
+                SetStatus("Oyun bulunamadı: " + missing[mode], true);
+                return;
+            }
 
             // Oyun zaten açıksa ikinci kopyayı başlatma, öne getir
             var running = new GameSetup(ctx).FindRunningGame();
