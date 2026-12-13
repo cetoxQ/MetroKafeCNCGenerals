@@ -11,7 +11,7 @@
     <RootNamespace>MetroKafe.GeneralsLauncher</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\ico.ico</ApplicationIcon>
-    <Version>1.2.2</Version>
+    <Version>1.3.0</Version>
     <!-- .exe.config üretme: Windows 10+ zaten .NET Framework 4.8 içeriyor -->
     <GenerateSupportedRuntime>false</GenerateSupportedRuntime>
     <Product>MetroKafe Generals Launcher</Product>

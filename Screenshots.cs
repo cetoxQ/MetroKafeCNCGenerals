@@ -11,8 +11,10 @@ namespace MetroKafe.GeneralsLauncher
         public static void Render(GameContext ctx, string dir)
         {
             Directory.CreateDirectory(dir);
+            MainForm.Preview = true;
             using (var main = new MainForm(ctx)) Capture(main, Path.Combine(dir, "main.png"));
             using (var main = new MainForm(ctx)) { main.PreviewStates(); Capture(main, Path.Combine(dir, "main_busy.png")); }
+            using (var main = new MainForm(ctx)) { main.PreviewDownload(); Capture(main, Path.Combine(dir, "main_download.png")); }
             foreach (SettingsForm.Page page in System.Enum.GetValues(typeof(SettingsForm.Page)))
                 using (var f = new SettingsForm(ctx, page)) Capture(f, Path.Combine(dir, "settings_" + page + ".png"));
             foreach (SetupEditorForm.Tab tab in System.Enum.GetValues(typeof(SetupEditorForm.Tab)))

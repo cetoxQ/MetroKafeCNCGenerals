@@ -92,6 +92,7 @@ namespace MetroKafe.GeneralsLauncher
         public string CheckType = CheckFolder;
         public string CheckValue = "";
         public ModeMask Modes = ModeMask.All;
+        public string Url = "";   // resmi indirme adresi (GitHub'da yoksa buradan indirilir)
         public PrereqEntry Clone() => (PrereqEntry)MemberwiseClone();
     }
 
@@ -140,7 +141,12 @@ namespace MetroKafe.GeneralsLauncher
 
             if (sections.TryGetValue(SecPre, out var pre))
                 foreach (var f in Fields(pre))
-                    s.Prerequisites.Add(new PrereqEntry { Name = F(f, 0), File = F(f, 1), Args = F(f, 2), CheckType = F(f, 3, PrereqEntry.CheckFolder).ToLowerInvariant(), CheckValue = F(f, 4), Modes = ModesField(f, 5) });
+                {
+                    var e = new PrereqEntry { Name = F(f, 0), File = F(f, 1), Args = F(f, 2), CheckType = F(f, 3, PrereqEntry.CheckFolder).ToLowerInvariant(), CheckValue = F(f, 4), Modes = ModesField(f, 5), Url = F(f, 6) };
+                    // v1.2.x ve öncesi (indirme adresi alanı yok): dosyayı MetroKafeGereksinimler klasörüne taşı, adresi doldur
+                    if (f.Length < 7) { MoveToPrereqFolder(ctx, e); e.Url = DefaultUrl(Path.GetFileName(e.File)); migrated = true; }
+                    s.Prerequisites.Add(e);
+                }
             else { s.Prerequisites = DefaultPrerequisites(ctx); migrated = true; }
 
             // v1.2.1 ve öncesi: VC++ yalnızca "Installed=1" ile kontrol ediliyordu, eski sürüm kuruluysa yenisi hiç kurulmuyordu
@@ -186,13 +192,14 @@ namespace MetroKafe.GeneralsLauncher
                 sb.AppendLine($"Komut={Clean(e.Name)}|{Clean(e.File)}|{Clean(e.Args)}|{(e.Wait ? "evet" : "hayir")}|{e.Delay}|{Modes.ToText(e.Modes)}");
 
             sb.AppendLine();
-            sb.AppendLine("; Kurulum = Ad | Kurulum dosyası | Parametreler | Kontrol (klasor/dosya/registry/surum/her-zaman) | Kontrol değeri | Modlar");
+            sb.AppendLine("; Kurulum = Ad | Kurulum dosyası | Parametreler | Kontrol (klasor/dosya/registry/surum/her-zaman) | Kontrol değeri | Modlar | İndirme adresi");
+            sb.AppendLine(";   Kurulum dosyası yoksa açılışta indirilir: önce GitHub'daki \"" + PrereqDownloader.ReleaseTag + "\" sürümünden (aynı dosya adıyla), olmazsa indirme adresinden.");
             sb.AppendLine(";   klasor/dosya: yol (son parçada * kullanılabilir, örn. ...\\9.0.*)");
             sb.AppendLine(";   registry: HKLM\\Anahtar\\DeğerAdı=beklenen  (=beklenen yazılmazsa değerin varlığı yeterli)");
             sb.AppendLine(";   surum: HKLM\\Anahtar\\DeğerAdı ya da dosya yolu; kurulu sürüm kurulum dosyasının sürümünden eskiyse kurulur");
             sb.AppendLine("[" + SecPre + "]");
             foreach (var e in Prerequisites)
-                sb.AppendLine($"Kurulum={Clean(e.Name)}|{Clean(e.File)}|{Clean(e.Args)}|{Clean(e.CheckType)}|{Clean(e.CheckValue)}|{Modes.ToText(e.Modes)}");
+                sb.AppendLine($"Kurulum={Clean(e.Name)}|{Clean(e.File)}|{Clean(e.Args)}|{Clean(e.CheckType)}|{Clean(e.CheckValue)}|{Modes.ToText(e.Modes)}|{Clean(e.Url)}");
         }
 
         // ------------------------------------------------------------------ varsayılanlar
@@ -248,43 +255,83 @@ namespace MetroKafe.GeneralsLauncher
             new CommandEntry { Name = "Radmin VPN", File = @"%PROGRAMFILES(X86)%\Radmin VPN\RvRvpnGui.exe", Wait = false, Delay = 3, Modes = ModeMask.Cnc },
         };
 
-        /// <summary>Oyun klasöründeki kurulum dosyalarına bakarak listeyi oluşturur.</summary>
+        public const string PrereqFolder = "MetroKafeGereksinimler";
+        static string PrereqPath(string fileName) => @".\" + PrereqFolder + @"\" + fileName;
+
+        // GitHub'da bulunmazsa kullanılacak resmi adresler (Radmin VPN için resmi sabit adres yok, boş kalır)
+        public static string DefaultUrl(string fileName)
+        {
+            var m = Regex.Match(fileName ?? "", @"^windowsdesktop-runtime-(\d+\.\d+\.\d+)-win-x86\.exe$", RegexOptions.IgnoreCase);
+            if (m.Success) return $"https://builds.dotnet.microsoft.com/dotnet/WindowsDesktop/{m.Groups[1].Value}/{fileName}";
+            if (string.Equals(fileName, "VC_redist.x86.exe", StringComparison.OrdinalIgnoreCase)) return "https://aka.ms/vc14/vc_redist.x86.exe";
+            return "";
+        }
+
+        /// <summary>".\dosya.exe" biçimindeki kurulum dosyasını ".\MetroKafeGereksinimler\dosya.exe" yapar, dosya ana klasördeyse taşır.</summary>
+        static void MoveToPrereqFolder(GameContext ctx, PrereqEntry e)
+        {
+            if (!e.File.StartsWith(@".\") || e.File.IndexOf('\\', 2) >= 0) return;
+            string name = e.File.Substring(2);
+            string from = ctx.Expand(e.File);
+            e.File = PrereqPath(name);
+            string to = ctx.Expand(e.File);
+            try
+            {
+                if (File.Exists(from) && !File.Exists(to))
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(to));
+                    File.Move(from, to);
+                    ctx.Log.Write($"{name} → {PrereqFolder} klasörüne taşındı");
+                }
+            }
+            catch (Exception ex) { ctx.Log.Write($"{name} taşınamadı: {ex.Message}"); }
+        }
+
+        /// <summary>Kurulum dosyalarına (ana klasör ve MetroKafeGereksinimler) bakarak listeyi oluşturur; .NET dosyası yoksa bilinen sürümler eklenir.</summary>
         public static List<PrereqEntry> DefaultPrerequisites(GameContext ctx)
         {
             var list = new List<PrereqEntry>();
-            string[] files = Directory.Exists(ctx.Root) ? Directory.GetFiles(ctx.Root, "*.exe") : new string[0];
+            var names = new[] { ctx.Root, Path.Combine(ctx.Root, PrereqFolder) }
+                .Where(Directory.Exists)
+                .SelectMany(d => Directory.GetFiles(d, "*.exe"))
+                .Select(Path.GetFileName)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .OrderByDescending(x => x, StringComparer.OrdinalIgnoreCase)
+                .ToList();
 
-            foreach (var f in files.OrderBy(x => x, StringComparer.OrdinalIgnoreCase))
+            var dotnet = names.Where(n => Regex.IsMatch(n, @"^windowsdesktop-runtime-\d+\.\d+\.\d+-win-x86\.exe$", RegexOptions.IgnoreCase)).ToList();
+            if (dotnet.Count == 0) dotnet = new List<string> { "windowsdesktop-runtime-10.0.10-win-x86.exe", "windowsdesktop-runtime-9.0.14-win-x86.exe" };
+            foreach (var n in dotnet)
             {
-                var m = Regex.Match(Path.GetFileName(f), @"^windowsdesktop-runtime-(\d+)\.(\d+)\.(\d+)-win-x86\.exe$", RegexOptions.IgnoreCase);
-                if (!m.Success) continue;
-                string ver = $"{m.Groups[1].Value}.{m.Groups[2].Value}.{m.Groups[3].Value}";
+                var m = Regex.Match(n, @"^windowsdesktop-runtime-((\d+)\.(\d+)\.\d+)-win-x86\.exe$", RegexOptions.IgnoreCase);
                 list.Add(new PrereqEntry
                 {
-                    Name = $".NET Desktop Runtime {ver} (x86)",
-                    File = @".\" + Path.GetFileName(f),
+                    Name = $".NET Desktop Runtime {m.Groups[1].Value} (x86)",
+                    File = PrereqPath(n),
                     Args = "/install /quiet /norestart",
                     CheckType = PrereqEntry.CheckFolder,
-                    CheckValue = $@"%PROGRAMFILES(X86)%\dotnet\shared\Microsoft.WindowsDesktop.App\{m.Groups[1].Value}.{m.Groups[2].Value}.*",
-                    Modes = ModeMask.Go
+                    CheckValue = $@"%PROGRAMFILES(X86)%\dotnet\shared\Microsoft.WindowsDesktop.App\{m.Groups[2].Value}.{m.Groups[3].Value}.*",
+                    Modes = ModeMask.Go,
+                    Url = DefaultUrl(n)
                 });
             }
 
             list.Add(new PrereqEntry
             {
                 Name = "Visual C++ 2015-2022 (x86)",
-                File = @".\VC_redist.x86.exe",
+                File = PrereqPath("VC_redist.x86.exe"),
                 Args = "/install /quiet /norestart",
                 CheckType = PrereqEntry.CheckVersion,
                 CheckValue = VcVersion,
-                Modes = ModeMask.Go
+                Modes = ModeMask.Go,
+                Url = DefaultUrl("VC_redist.x86.exe")
             });
 
-            string radmin = files.Select(Path.GetFileName).FirstOrDefault(n => n.StartsWith("Radmin_VPN_", StringComparison.OrdinalIgnoreCase));
+            string radmin = names.FirstOrDefault(n => n.StartsWith("Radmin_VPN_", StringComparison.OrdinalIgnoreCase));
             list.Add(new PrereqEntry
             {
                 Name = "Radmin VPN",
-                File = @".\" + (radmin ?? "Radmin_VPN.exe"),
+                File = PrereqPath(radmin ?? "Radmin_VPN.exe"),
                 Args = "/VERYSILENT /NORESTART",
                 CheckType = PrereqEntry.CheckFile,
                 CheckValue = @"%PROGRAMFILES(X86)%\Radmin VPN\RvRvpnGui.exe",

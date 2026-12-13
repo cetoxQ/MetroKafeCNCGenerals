@@ -123,6 +123,10 @@ namespace MetroKafe.GeneralsLauncher
         public bool InstallPrerequisites = true;
         public bool RunCommands = true;
 
+        // Ön gereksinim kurulum dosyaları eksikse açılışta indir; kaynak: github-resmi / github / resmi
+        public bool DownloadPrereqs = true;
+        public string DownloadSource = PrereqDownloader.SourceBoth;
+
         // Oyun ayarları
         public bool ApplyToGenerals = true;
 

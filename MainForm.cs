@@ -41,6 +41,9 @@ namespace MetroKafe.GeneralsLauncher
         float pulse;
         string status = "Hazır • Bir mod seçin";
         bool statusIsWarning;
+        string idleStatus;          // indirme bitince geri dönülecek durum
+        bool idleWarning;
+        readonly System.Windows.Forms.Timer idleTimer = new System.Windows.Forms.Timer { Interval = 4000 };
         Point dragStart;
         bool dragging;
 
@@ -91,12 +94,52 @@ namespace MetroKafe.GeneralsLauncher
                 SetStatus("Yönetici yetkisi yok! Sağ tık → Yönetici olarak çalıştır", true);
             else if (!File.Exists(ctx.ZhExe))
                 SetStatus("Zero Hour bulunamadı! Launcher oyun klasöründe olmalı", true);
+            idleStatus = status;
+            idleWarning = statusIsWarning;
+            idleTimer.Tick += (s, e) =>
+            {
+                idleTimer.Stop();
+                if (busyCard == null && !PrereqDownloader.Instance.Busy) SetStatus(idleStatus, idleWarning);
+            };
         }
+
+        /// <summary>--screenshot: güncelleme kontrolü ve indirme yapılmaz.</summary>
+        internal static bool Preview;
 
         protected override void OnShown(EventArgs e)
         {
             base.OnShown(e);
+            if (Preview) return;
             if (ctx.Config.AutoCheckUpdates) CheckForUpdateInBackground();
+
+            var dl = PrereqDownloader.Instance;
+            dl.Progress += OnDownloadProgress;
+            dl.Finished += OnDownloadFinished;
+            if (ctx.Config.DownloadPrereqs && ctx.Config.InstallPrerequisites) dl.StartMissing(ctx);
+        }
+
+        // Sağ alttaki bilgi alanı: açılıştaki gereksinim indirmesi (oyun hazırlanırken o kendi durumunu yazar)
+        void OnDownloadProgress(string text, bool error)
+        {
+            if (!IsHandleCreated || IsDisposed) return;
+            BeginInvoke(new Action(() =>
+            {
+                if (busyCard != null) return;
+                idleTimer.Stop();
+                SetStatus(error ? text : "⬇ " + text, error);
+            }));
+        }
+
+        void OnDownloadFinished(int ok, int failed)
+        {
+            if (!IsHandleCreated || IsDisposed) return;
+            BeginInvoke(new Action(() =>
+            {
+                if (busyCard != null) return;
+                if (failed > 0) SetStatus($"{failed} gereksinim indirilemedi • ayrıntı: Ayarlar → Sistem, günlük", true);
+                else if (ok > 0) { SetStatus("Gereksinimler hazır"); idleTimer.Start(); }
+                else SetStatus(idleStatus, idleWarning); // indirilecek kaynağı olan dosya yoktu
+            }));
         }
 
         // İnternet yoksa sessizce geçer; oyunun açılmasını hiçbir zaman beklemez
@@ -295,12 +338,18 @@ namespace MetroKafe.GeneralsLauncher
                     ? Color.FromArgb((int)(180 + 75 * Math.Sin(pulse)), 120, 200, 255)
                     : Color.FromArgb(150, 210, 255);
 
-            using (var f = new Font("Bahnschrift", 15 * k, GraphicsUnit.Pixel))
             using (var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter })
             using (var tb = new SolidBrush(c))
             {
                 var inner = RectangleF.Inflate(r, -6 * k, -3 * k);
-                g.DrawString(status, f, tb, inner, sf);
+                // uzun metinde (indirme durumu) sığana kadar yazıyı küçült
+                for (float px = 15; ; px -= 1)
+                    using (var f = new Font("Bahnschrift", px * k, GraphicsUnit.Pixel))
+                    {
+                        if (px > 11 && g.MeasureString(status, f, (int)inner.Width).Height > inner.Height) continue;
+                        g.DrawString(status, f, tb, inner, sf);
+                        break;
+                    }
             }
         }
 
@@ -511,6 +560,9 @@ namespace MetroKafe.GeneralsLauncher
             update = new Updater.Release { Version = new Version(9, 9, 9) };
         }
 
+        /// <summary>Yalnızca --screenshot için: indirme durumunu çizdirir.</summary>
+        internal void PreviewDownload() => status = "⬇ 2/3 Visual C++ 2015-2022 (x86) indiriliyor • %45 (3 / 6 MB)";
+
         void CancelLaunch()
         {
             if (cancelSource == null || cancelSource.IsCancellationRequested) return;
@@ -534,6 +586,9 @@ namespace MetroKafe.GeneralsLauncher
         {
             if (disposing)
             {
+                PrereqDownloader.Instance.Progress -= OnDownloadProgress;
+                PrereqDownloader.Instance.Finished -= OnDownloadFinished;
+                idleTimer.Dispose();
                 animTimer.Dispose();
                 toolTip.Dispose();
                 scaledBackground?.Dispose();

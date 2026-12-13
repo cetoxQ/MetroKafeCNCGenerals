@@ -345,6 +345,11 @@ namespace MetroKafe.GeneralsLauncher
                 cancel.ThrowIfCancellationRequested();
                 if (PrereqInstalled(p)) { ctx.Log.Write(p.Name + " zaten kurulu, atlandı"); continue; }
                 string file = ctx.Expand(p.File);
+                if (!File.Exists(file) && Cfg.DownloadPrereqs && PrereqDownloader.HasSource(ctx, p))
+                {
+                    string err = PrereqDownloader.Instance.Download(ctx, p, cancel, report); // ilerleme yalnızca ekrana; sonuç günlüğe
+                    if (err != null) { Status($"UYARI: {p.Name} indirilemedi ({err})"); continue; }
+                }
                 if (!File.Exists(file)) { Status($"UYARI: {p.Name} kurulum dosyası yok ({p.File})"); continue; }
                 Status(p.Name + " kuruluyor (birkaç dakika sürebilir)...");
                 int code = RunHidden(file, ctx.Expand(p.Args), 10 * 60 * 1000);

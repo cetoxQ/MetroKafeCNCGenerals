@@ -22,8 +22,13 @@ Ne yapılacağı tamamen `MetroKafeLauncher.ini` içindeki listelerden gelir ve 
 |---|---|
 | Registry | Kurulum yolu, dil, sürüm, CD-Key (ilk açılışta `MetroKafeReg.reg` dosyasından aktarılır) |
 | Klasör bağlantıları | `Belgeler` içindeki kayıt/harita klasörleri ve `%LOCALAPPDATA%\genonline` (gerçek klasör varsa silinmez, yedeklenir; en fazla 3 yedek) |
-| Ön gereksinimler | .NET Desktop Runtime (x86), Visual C++ (x86), Radmin VPN — yalnızca kurulu değilse kurulur; `surum` kontrolünde kurulu sürüm kurulum dosyasından eskiyse güncellenir |
+| Ön gereksinimler | .NET Desktop Runtime (x86), Visual C++ (x86), Radmin VPN — yalnızca kurulu değilse kurulur; `surum` kontrolünde kurulu sürüm kurulum dosyasından eskiyse güncellenir. Kurulum dosyası yoksa indirilir (aşağıya bakın) |
 | Komutlar | CD-Key Fixer, Radmin VPN arayüzü |
+
+**Eksik kurulum dosyalarının indirilmesi:** Launcher açılınca `MetroKafeGereksinimler\` klasöründe olmayan kurulum dosyalarını arka planda indirir; durum ana ekranın sağ altında görünür. İndirme bitmeden oyun başlatılırsa hazırlık adımı indirmeyi bekler.
+- Kaynak: önce bu deponun [`gereksinimler`](../../releases/tag/gereksinimler) sürümü (aynı dosya adı, SHA-256 doğrulamalı), olmazsa satırdaki resmi indirme adresi (Microsoft). *Ayarlar → Başlatma*'dan değiştirilebilir ya da kapatılabilir.
+- İnen her dosyanın dijital imzası Windows'a doğrulatılır; Microsoft adreslerinden inenlerde imzalayan Microsoft Corporation olmalıdır. Doğrulanmayan dosya silinir.
+- Radmin VPN yeniden dağıtılamadığı için GitHub'da yoktur; istenirse indirme adresi elle yazılabilir.
 
 Registry sekmesi regedit gibi çalışır: solda anahtar ağacı, sağda değerler (sağ tık menüsü, F2, Delete). Toplu ekleme için **.reg olarak düzenle** ile tüm liste regedit biçiminde metin olarak düzenlenebilir ya da **.reg dosyasından aktar** ile bir .reg dosyası eklenebilir. Mod bilgisi .reg metninde `; modlar: GO` yorum satırıyla taşınır.
 
@@ -74,7 +79,9 @@ Command and Conquer - Generals\
 ├─ gamepath\Command and Conquer Generals Zero Hour Data\
 ├─ genonline\genonline_launcher.exe
 ├─ fix\CDKeyFixer.exe
-├─ windowsdesktop-runtime-*-win-x86.exe, VC_redist.x86.exe, Radmin_VPN_*.exe
+├─ MetroKafeGereksinimler\        ← kurulum dosyaları (eksikse otomatik indirilir)
+│   ├─ windowsdesktop-runtime-*-win-x86.exe, VC_redist.x86.exe
+│   └─ Radmin_VPN_*.exe
 ```
 
 ## Dosyalar

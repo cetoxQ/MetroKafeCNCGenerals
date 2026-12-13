@@ -35,7 +35,7 @@ namespace MetroKafe.GeneralsLauncher
             "Başlatırken yazılacak registry değerleri — regedit gibi: solda anahtarlar, sağda değerler. Sağ tık menüsü, F2 (yeniden adlandır) ve Delete çalışır. Toplu ekleme için \".reg olarak düzenle\" veya \".reg dosyasından aktar\".",
             "mklink /J ile kurulan klasör bağlantıları. Bağlantı yerinde gerçek bir klasör varsa silinmez, yedeklenir (en fazla 3 yedek).",
             "Hazırlıkta sırayla çalışan programlar. \"Bekle\" işaretli olanlar bitene kadar (en çok 60 sn) beklenir; işaretsiz olanlar açık kalır ve zaten çalışıyorsa tekrar açılmaz.",
-            "Oyun açılmadan önce kurulması gereken programlar. Kontrol sağlanıyorsa (kurulu görünüyorsa) kurulum atlanır. \"surum\" kurulu sürüm (registry değeri ya da dosya) kurulum dosyasından eskiyse kurar. \"her-zaman\" her başlatmada kurar.",
+            "Oyun açılmadan önce kurulması gereken programlar. Kontrol sağlanıyorsa (kurulu görünüyorsa) kurulum atlanır. \"surum\" kurulu sürüm (registry değeri ya da dosya) kurulum dosyasından eskiyse kurar. \"her-zaman\" her başlatmada kurar. Kurulum dosyası yoksa GitHub'dan ya da \"İndirme adresi\"nden indirilir (⬇ ile hemen).",
             "Yollarda kullanabileceğiniz kısaltmalar. Ayrıca tüm Windows ortam değişkenleri (%TEMP%, %COMPUTERNAME% ...) kullanılabilir."
         };
 
@@ -392,6 +392,14 @@ namespace MetroKafe.GeneralsLauncher
             g.Columns.Add(Combo("Kontrol", 11, PrereqEntry.CheckTypes));
             g.Columns.Add(TextCol("Kontrol değeri", 34));
             AddModeColumns(g);
+            g.Columns.Add(TextCol("İndirme adresi", 24));
+            var dl = new DataGridViewButtonColumn { HeaderText = "", Name = "İndir", Text = "⬇", UseColumnTextForButtonValue = true, FillWeight = 5, MinimumWidth = 40, FlatStyle = FlatStyle.Flat, SortMode = DataGridViewColumnSortMode.NotSortable, ToolTipText = "Kurulum dosyasını şimdi indir" };
+            dl.DefaultCellStyle.BackColor = Theme.PanelLight;
+            dl.DefaultCellStyle.ForeColor = Theme.Accent;
+            dl.DefaultCellStyle.SelectionBackColor = Theme.PanelLight;
+            dl.DefaultCellStyle.SelectionForeColor = Theme.Accent;
+            g.Columns.Add(dl);
+            g.CellContentClick += (s, e) => { if (e.RowIndex >= 0 && g.Columns[e.ColumnIndex] == dl) DownloadRow(g.Rows[e.RowIndex]); };
             foreach (var e in work.Prerequisites)
             {
                 var r = g.Rows[g.Rows.Add()];
@@ -400,6 +408,7 @@ namespace MetroKafe.GeneralsLauncher
                 r.Cells["Parametreler"].Value = e.Args;
                 r.Cells["Kontrol"].Value = PrereqEntry.CheckTypes.Contains(e.CheckType) ? e.CheckType : PrereqEntry.CheckFolder;
                 r.Cells["Kontrol değeri"].Value = e.CheckValue;
+                r.Cells["İndirme adresi"].Value = e.Url;
                 SetModes(r, e.Modes);
             }
             return g;
@@ -412,8 +421,33 @@ namespace MetroKafe.GeneralsLauncher
             Args = Str(r, "Parametreler"),
             CheckType = Str(r, "Kontrol") == "" ? PrereqEntry.CheckFolder : Str(r, "Kontrol"),
             CheckValue = Str(r, "Kontrol değeri"),
-            Modes = GetModes(r)
+            Modes = GetModes(r),
+            Url = Str(r, "İndirme adresi")
         };
+
+        bool downloading;
+
+        void DownloadRow(DataGridViewRow r)
+        {
+            grids[Tab.Prerequisites].EndEdit();
+            var e = ReadPrereq(r);
+            if (e.File.Length == 0 || e.File.EndsWith(@"\")) { SetFooter("Önce kurulum dosyasının yolunu yazın", Theme.Bad); return; }
+            if (downloading) { SetFooter("Bir indirme zaten sürüyor", Theme.Accent); return; }
+            if (File.Exists(ctx.Expand(e.File)) && MessageBox.Show(this, $"{e.File} zaten var. Yeniden indirilsin mi?", "İndir",
+                    MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+            downloading = true;
+            new System.Threading.Thread(() =>
+            {
+                string err = PrereqDownloader.Instance.Download(ctx, e, System.Threading.CancellationToken.None,
+                    t => BeginInvoke(new Action(() => SetFooter(t, Theme.Accent))));
+                BeginInvoke(new Action(() =>
+                {
+                    downloading = false;
+                    if (r.DataGridView != null) RefreshRowStatus(r);
+                    SetFooter(err == null ? $"{e.Name} indirildi ve doğrulandı" : $"{e.Name} indirilemedi: {err}", err == null ? Theme.Ok : Theme.Bad);
+                }));
+            }) { IsBackground = true }.Start();
+        }
 
         DataGridView BuildVariablesGrid()
         {
@@ -459,8 +493,12 @@ namespace MetroKafe.GeneralsLauncher
                 var e = ReadPrereq(r);
                 bool installed = setup.PrereqInstalled(e);
                 bool hasFile = File.Exists(ctx.Expand(e.File));
-                ok = installed ? true : hasFile ? (bool?)null : false;
-                tip = installed ? "Kurulu — atlanacak" : hasFile ? "Kurulu değil — başlatınca kurulacak" : "Kurulu değil ve kurulum dosyası bulunamadı";
+                bool canDownload = ctx.Config.DownloadPrereqs && PrereqDownloader.HasSource(ctx, e);
+                ok = installed ? true : hasFile || canDownload ? (bool?)null : false;
+                tip = installed ? "Kurulu — atlanacak" + (hasFile ? "" : " (kurulum dosyası yok)")
+                    : hasFile ? "Kurulu değil — başlatınca kurulacak"
+                    : canDownload ? "Kurulu değil — kurulum dosyası indirilip kurulacak"
+                    : "Kurulu değil ve kurulum dosyası bulunamadı";
             }
             else return;
 
@@ -506,7 +544,7 @@ namespace MetroKafe.GeneralsLauncher
             {
                 case Tab.Links: SetModes(r, ModeMask.All); break;
                 case Tab.Commands: r.Cells["Bekle"].Value = true; r.Cells["Gecikme"].Value = "0"; SetModes(r, ModeMask.All); break;
-                case Tab.Prerequisites: r.Cells["Kontrol"].Value = PrereqEntry.CheckFolder; r.Cells["Kurulum dosyası"].Value = @".\"; SetModes(r, ModeMask.All); break;
+                case Tab.Prerequisites: r.Cells["Kontrol"].Value = PrereqEntry.CheckFolder; r.Cells["Kurulum dosyası"].Value = @".\" + SetupConfig.PrereqFolder + @"\"; SetModes(r, ModeMask.All); break;
             }
             RefreshRowStatus(r);
             g.CurrentCell = r.Cells[1];
@@ -565,7 +603,7 @@ namespace MetroKafe.GeneralsLauncher
                     {
                         var r = g.Rows[g.Rows.Add()];
                         r.Cells["Ad"].Value = e.Name; r.Cells["Kurulum dosyası"].Value = e.File; r.Cells["Parametreler"].Value = e.Args;
-                        r.Cells["Kontrol"].Value = e.CheckType; r.Cells["Kontrol değeri"].Value = e.CheckValue; SetModes(r, e.Modes);
+                        r.Cells["Kontrol"].Value = e.CheckType; r.Cells["Kontrol değeri"].Value = e.CheckValue; r.Cells["İndirme adresi"].Value = e.Url; SetModes(r, e.Modes);
                     }
                     break;
             }
@@ -603,7 +641,7 @@ namespace MetroKafe.GeneralsLauncher
             foreach (DataGridViewRow r in grids[Tab.Prerequisites].Rows)
             {
                 var e = ReadPrereq(r);
-                if (e.File.Length == 0 || e.File == @".\") { if (e.Name.Length == 0) continue; Invalid(Tab.Prerequisites, r, "Kurulum dosyası boş olamaz"); return; }
+                if (e.File.Length == 0 || e.File.TrimEnd('\\') == "." || e.File.TrimEnd('\\') == @".\" + SetupConfig.PrereqFolder) { if (e.Name.Length == 0) continue; Invalid(Tab.Prerequisites, r, "Kurulum dosyası boş olamaz"); return; }
                 if (e.CheckType != PrereqEntry.CheckAlways && e.CheckValue.Length == 0) { Invalid(Tab.Prerequisites, r, "Kontrol değeri boş olamaz (ya da kontrolü \"her-zaman\" yapın)"); return; }
                 if (e.Name.Length == 0) e.Name = Path.GetFileNameWithoutExtension(e.File);
                 s.Prerequisites.Add(e);

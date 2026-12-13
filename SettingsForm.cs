@@ -42,7 +42,8 @@ namespace MetroKafe.GeneralsLauncher
         string originalPlayerName;
 
         // Başlatma
-        ToggleSwitch tgQuick, tgNoShell, tgClose, tgReg, tgCmds, tgDocs, tgPrereq, tgLog;
+        ToggleSwitch tgQuick, tgNoShell, tgClose, tgReg, tgCmds, tgDocs, tgPrereq, tgLog, tgDownload;
+        ComboBox cbDownloadSource;
         TextBox tbExtraArgs;
         Label lblCmdPreview;
 
@@ -477,6 +478,32 @@ namespace MetroKafe.GeneralsLauncher
             edit.Width = 260;
             edit.Click += (sender, e) => OpenSetupEditor(SetupEditorForm.Tab.Registry);
             b.Wide(edit);
+
+            b.Section("Ön gereksinim indirme");
+            tgDownload = new ToggleSwitch("Eksik kurulum dosyalarını açılışta indir") { Checked = c.DownloadPrereqs };
+            b.Toggles(new[] { tgDownload }, 1);
+            cbDownloadSource = Theme.Combo(PageBuilder.CtlW);
+            cbDownloadSource.Items.AddRange(new object[]
+            {
+                new Item(PrereqDownloader.SourceBoth, "GitHub, olmazsa Microsoft (resmi adres)"),
+                new Item(PrereqDownloader.SourceGitHub, "Yalnızca GitHub"),
+                new Item(PrereqDownloader.SourceOfficial, "Yalnızca Microsoft (resmi adres)"),
+            });
+            SelectByTag(cbDownloadSource, string.IsNullOrWhiteSpace(c.DownloadSource) ? PrereqDownloader.SourceBoth : c.DownloadSource, null);
+            b.Row("İndirme kaynağı", cbDownloadSource,
+                $"Dosyalar .\\{SetupConfig.PrereqFolder}\\ klasörüne iner. GitHub'dakiler SHA-256 ile, hepsi dijital imzayla doğrulanır. " +
+                "Resmi adresler Ön gereksinimler ⚙ listesindeki \"İndirme adresi\" sütunundan değiştirilebilir.");
+            int missing = PrereqDownloader.Missing(ctx).Count;
+            var dl = Theme.Button(missing > 0 ? $"⬇  Eksikleri şimdi indir ({missing} dosya)" : "⬇  Eksik dosya yok");
+            dl.Width = 260;
+            dl.Enabled = missing > 0;
+            dl.Click += (sender, e) =>
+            {
+                dl.Enabled = false;
+                PrereqDownloader.Instance.StartMissing(ctx);
+                SetFooter("İndirme başladı — durumu ana ekranın sağ altında görebilirsiniz", Theme.Accent);
+            };
+            b.Wide(dl);
             return b.Panel;
         }
 
@@ -574,7 +601,8 @@ namespace MetroKafe.GeneralsLauncher
             foreach (var p in s.Prerequisites)
             {
                 bool inst = setup.PrereqInstalled(p);
-                Add(inst, p.Name, inst ? null : File.Exists(ctx.Expand(p.File)) ? $"{Modes.ToFriendly(p.Modes)} başlatılınca kurulur" : "kurulum dosyası yok: " + p.File);
+                Add(inst, p.Name, inst ? null : File.Exists(ctx.Expand(p.File)) ? $"{Modes.ToFriendly(p.Modes)} başlatılınca kurulur"
+                    : ctx.Config.DownloadPrereqs && PrereqDownloader.HasSource(ctx, p) ? "kurulum dosyası indirilecek" : "kurulum dosyası yok: " + p.File);
             }
             // Ön gereksinimle kurulacak programlar (örn. Radmin) henüz yoksa hata sayılmaz
             var willInstall = new HashSet<string>(s.Prerequisites.Select(p => ctx.Expand(p.CheckValue)), StringComparer.OrdinalIgnoreCase);
@@ -860,6 +888,8 @@ namespace MetroKafe.GeneralsLauncher
                 c.RunCommands = tgCmds.Checked;
                 c.LinkDocuments = tgDocs.Checked;
                 c.InstallPrerequisites = tgPrereq.Checked;
+                c.DownloadPrereqs = tgDownload.Checked;
+                c.DownloadSource = ValueOf(cbDownloadSource);
                 c.EnableLog = tgLog.Checked;
                 ctx.Log.Enabled = c.EnableLog;
                 c.DocumentsPath = tbDocs.Text.Trim();
